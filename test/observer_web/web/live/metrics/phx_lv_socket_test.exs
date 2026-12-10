@@ -5,6 +5,7 @@ defmodule Observer.Web.Metrics.PhxLvSocketTest do
   import Mox
 
   alias Observer.Web.Mocks.TelemetryStubber
+  alias ObserverWeb.Telemetry.Producer.PhxLvSocket
   alias ObserverWeb.TelemetryFixtures
 
   setup [
@@ -179,6 +180,6 @@ defmodule Observer.Web.Metrics.PhxLvSocketTest do
 
     {:ok, liveview, _html} = live(conn, "/observer/metrics")
 
-    assert ObserverWeb.Telemetry.Producer.PhxLvSocket.connected?(liveview.pid)
+    assert PhxLvSocket.connected?(liveview.pid)
   end
 end
