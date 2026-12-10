@@ -98,13 +98,17 @@ defmodule Observer.Web.Resolver do
   @doc """
   Determine the appropriate access level for a user.
 
-  During normal operation users can inspect the observed system freely, but some dashboard
+  During normal operation users can look at the observed system freely, but some dashboard
   actions mutate it directly: killing a process, closing a port, sending an arbitrary message to
-  a process, forcing garbage collection, or starting a tracing/profiling session. In some
-  situations those actions are undesired, or even dangerous for operations.
+  a process, forcing garbage collection, or starting a tracing/profiling session. Others expose
+  the data the system holds rather than its shape: reading a process's state, or loading a
+  crash dump of your own. In some situations those actions are undesired, or even dangerous for
+  operations.
 
   Through this callback you can tailor precisely which actions the current user can do. The
-  default access level is `:all`, which permits _all_ users to do any action.
+  default access level is `:all`, which permits _all_ users to do any action. `:read_only`
+  permits none of them - a read-only user sees processes, tables, metrics and topology, but not
+  what a process holds.
 
   Returning `{:forbidden, path}` prevents loading the dashboard entirely and redirects the user to
   the provided path.
@@ -116,6 +120,12 @@ defmodule Observer.Web.Resolver do
   * `:send_message`
   * `:garbage_collect_process`
   * `:start_trace`
+  * `:inspect_state` - read what a process holds: its state, its process dictionary and a
+    LiveView's assigns on the Applications page, and the internal state, dictionary, messages
+    and stack of a dumped process on the Crashdump page. Without it the state is never
+    requested from the process.
+  * `:upload_crashdump` - upload an `erl_crash.dump` from the browser to be parsed on the
+    dashboard node. Dumps in the host-allowlisted `:crashdump_dirs` can be loaded without it.
 
   Actions which aren't listed are considered disabled.
 
@@ -147,7 +157,9 @@ defmodule Observer.Web.Resolver do
             close_port: true,
             send_message: true,
             garbage_collect_process: true,
-            start_trace: true
+            start_trace: true,
+            inspect_state: true,
+            upload_crashdump: true
           ]
         else
           :read_only

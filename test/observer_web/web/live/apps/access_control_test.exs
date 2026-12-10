@@ -116,6 +116,80 @@ defmodule Observer.Web.Apps.AccessControlTest do
     {index_live, port}
   end
 
+  # Mounts the applications page at `path` and selects `pid`, returning the rendered details.
+  defp render_selected_process(conn, path, pid) do
+    node = Node.self() |> to_string
+    service = Helpers.normalize_id(node)
+    test_pid_process = self()
+
+    ObserverWeb.RpcMock
+    |> stub(:call, fn node, module, function, args, timeout ->
+      :rpc.call(node, module, function, args, timeout)
+    end)
+    |> stub(:pinfo, fn pid, information ->
+      send(test_pid_process, {:apps_page_pid, self()})
+      :rpc.pinfo(pid, information)
+    end)
+
+    TelemetryStubber.defaults()
+
+    {:ok, index_live, _html} = live(conn, path)
+
+    index_live
+    |> element("#apps-multi-select-toggle-options")
+    |> render_click()
+
+    index_live
+    |> element("#apps-multi-select-apps-kernel-add-item")
+    |> render_click()
+
+    index_live
+    |> element("#apps-multi-select-services-#{service}-add-item")
+    |> render_click()
+
+    assert_receive {:apps_page_pid, apps_page_pid}, 1_000
+
+    send(
+      apps_page_pid,
+      {"request-process", %{"id" => inspect(pid), "series_name" => "#{Node.self()}::app:kernel"}}
+    )
+
+    render(index_live)
+  end
+
+  defp start_process_with_secrets do
+    {:ok, agent} = Agent.start_link(fn -> "access-control-secret-state" end)
+
+    Agent.update(agent, fn state ->
+      Process.put(:secret_key, "access-control-secret-dict")
+      state
+    end)
+
+    agent
+  end
+
+  test "read-only access hides a process's state and dictionary", %{conn: conn} do
+    agent = start_process_with_secrets()
+
+    html = render_selected_process(conn, "/observer-read-only/applications", agent)
+
+    assert html =~ ~s(id="process-information")
+    assert html =~ ~s(id="process-state-hidden")
+    refute html =~ "access-control-secret-state"
+    refute html =~ "access-control-secret-dict"
+  end
+
+  test "full access shows a process's state and dictionary", %{conn: conn} do
+    agent = start_process_with_secrets()
+
+    html = render_selected_process(conn, "/observer/applications", agent)
+
+    assert html =~ ~s(id="process-information")
+    refute html =~ ~s(id="process-state-hidden")
+    assert html =~ "access-control-secret-state"
+    assert html =~ "access-control-secret-dict"
+  end
+
   test "read-only access blocks killing a process", %{conn: conn} do
     index_live = mount_with_selected_process(conn)
 

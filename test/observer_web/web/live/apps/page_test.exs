@@ -240,7 +240,7 @@ defmodule Observer.Web.Apps.PageLiveTest do
     assert_receive {:apps_page_pid, apps_page_pid}, 1_000
 
     with_mock ObserverWeb.Apps.Process,
-      info: fn _pid, _timeout ->
+      info: fn _pid, _timeout, _opts ->
         data = %{
           pid: self(),
           registered_name: "name",

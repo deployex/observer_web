@@ -7,6 +7,7 @@ defmodule Observer.Web.Apps.Process do
   alias Observer.Web.Components.Attention
   alias Observer.Web.Components.CopyToClipboard
   alias Observer.Web.Components.Metrics.VmProcessMemory
+  alias Observer.Web.Resolver
 
   attr :info, :map, required: true
   attr :id, :string, required: true
@@ -81,6 +82,7 @@ defmodule Observer.Web.Apps.Process do
     assigns =
       assigns
       |> assign(process_mappings: process_mappings)
+      |> assign(can_inspect_state: Resolver.can?(:inspect_state, assigns.access))
 
     ~H"""
     <div class="max-w-full rounded overflow-hidden shadow-lg">
@@ -144,7 +146,7 @@ defmodule Observer.Web.Apps.Process do
               </div>
             <% end %>
 
-            <div class="flex grid grid-cols-2 mt-1 gap-1 items-top">
+            <div :if={@can_inspect_state} class="flex grid grid-cols-2 mt-1 gap-1 items-top">
               <.relations
                 title="State"
                 value={"#{inspect(@info.state)}"}
@@ -155,6 +157,14 @@ defmodule Observer.Web.Apps.Process do
                 value={"#{inspect(@info.dictionary)}"}
                 copy_id={"process-dictionary-#{@id}"}
               />
+            </div>
+            <div
+              :if={not @can_inspect_state}
+              id="process-state-hidden"
+              class="mt-1 p-2 text-xs text-muted rounded border border-solid border-base-300"
+            >
+              State, dictionary and LiveView assigns are hidden: the current access level does
+              not allow <code class="font-mono">:inspect_state</code>.
             </div>
 
             <div class="flex grid grid-cols-4 mt-1 gap-1 items-top">

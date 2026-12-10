@@ -3,12 +3,16 @@
 ## 1.1.1 🚀 (2026-12-10)
 
 ### ⚠️ Backwards incompatible changes for 1.1.0
- * None
+ * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] `:read_only` access no longer shows a process's state, dictionary or LiveView assigns, nor the internal state, dictionary, messages and stack of a dumped process, and no longer allows uploading a crash dump. Resolvers that return a keyword list must add `inspect_state: true` and `upload_crashdump: true` to keep them; `:all` is unchanged
 
 ### Bug fixes
  * [[`PR-120`](https://github.com/deployex/observer_web/pull/120)] Export `observer_dashboard/1,2` and `observer_api/1,2` in `.formatter.exs` (it exported `live_dashboard/1,2`), so `mix format` in apps with `:observer_web` in `import_deps` keeps the router macros without parentheses
 
 ### Enhancements
+ * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] Add the `:inspect_state` and `:upload_crashdump` access actions; without `:inspect_state` the state is never requested from the process
+ * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] Register the crash dump upload only when the parser is available and the user may upload
+ * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] Read only memory figures when refreshing a monitored process, instead of its full info and state
+ * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] Add a "Running in production" checklist to the installation guide
  * [[`PR-119`](https://github.com/deployex/observer_web/pull/119)] Count connected Phoenix LiveView sockets from each channel's process dictionary instead of fetching its whole state with `:sys.get_state/2` on every poll
 
 # 🚀 Previous Releases

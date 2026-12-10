@@ -17,9 +17,13 @@ defmodule Observer.Web.Crashdump.Page do
   alias Observer.Web.Components.DetailsPanel
   alias Observer.Web.Components.Toolbar
   alias Observer.Web.Page
+  alias Observer.Web.Resolver
   alias ObserverWeb.Crashdump
 
   @displayed_rows 250
+
+  # What a dumped process held, as opposed to what it was: only shown with :inspect_state.
+  @state_detail_keys ~w(int_state dict msg_q last_calls stack_dump)a
 
   @impl Phoenix.LiveComponent
   def render(assigns) do
@@ -68,7 +72,15 @@ defmodule Observer.Web.Crashdump.Page do
           has no application callback and starts no processes (and never any GUI).
         </div>
 
-        <div :if={@available?} class="bg-base-100 w-full shadow-lg rounded mb-4">
+        <div
+          :if={@available? and not @can_upload?}
+          id="crashdump-upload-forbidden"
+          class="p-4 text-sm text-muted"
+        >
+          Uploading a crash dump is disabled: the current access level does not allow <code class="font-mono">:upload_crashdump</code>.
+        </div>
+
+        <div :if={@can_upload?} class="bg-base-100 w-full shadow-lg rounded mb-4">
           <h2 class="px-4 pt-2 text-sm font-semibold text-base-content">
             Upload a crash dump
           </h2>
@@ -229,6 +241,14 @@ defmodule Observer.Web.Crashdump.Page do
           <:title>Process {@details[:pid]} {@details[:name]}</:title>
 
           <div class="p-2">
+            <p
+              :if={not @can_inspect_state}
+              id="crashdump-state-hidden"
+              class="m-2 text-xs text-muted"
+            >
+              Internal state, dictionary, messages and stack are hidden: the current access
+              level does not allow <code class="font-mono">:inspect_state</code>.
+            </p>
             <table class="w-full text-left text-xs m-2">
               <tbody>
                 <tr :for={{key, value} <- details_rows(@details)} class="align-top">
@@ -266,8 +286,13 @@ defmodule Observer.Web.Crashdump.Page do
   end
 
   defp assign_defaults(socket) do
+    available? = Crashdump.available?()
+    access = socket.assigns.access
+
     socket
-    |> assign(:available?, Crashdump.available?())
+    |> assign(:available?, available?)
+    |> assign(:can_upload?, available? and Resolver.can?(:upload_crashdump, access))
+    |> assign(:can_inspect_state, Resolver.can?(:inspect_state, access))
     |> assign(:dumps, Crashdump.list_dumps())
     |> assign(:load_status, :idle)
     |> assign(:load_error, nil)
@@ -283,8 +308,11 @@ defmodule Observer.Web.Crashdump.Page do
   end
 
   # The upload lives on the enclosing LiveView (handle_mount pipes its socket) so @uploads.dump
-  # is available to this component. Registered even when :observer is unavailable so the assign
-  # always exists; the input is only rendered when the parser is available.
+  # is available to this component. It is only registered when a dump could actually be
+  # loaded - the parser is available and the user may upload - so nobody else can push a file
+  # (up to max_file_size) at the node. The template only touches @uploads when @can_upload?.
+  defp allow_dump_upload(%{assigns: %{can_upload?: false}} = socket), do: socket
+
   defp allow_dump_upload(socket) do
     # accept: :any - ".dump" has no registered MIME type, and a crash dump can also be named
     # erl_crash.dump with no extension at all. A non-dump file simply fails to parse and the
@@ -327,6 +355,8 @@ defmodule Observer.Web.Crashdump.Page do
   end
 
   def handle_parent_event("crashdump-upload", _params, socket) do
+    Resolver.enforce_access!(:upload_crashdump, socket.assigns.access)
+
     # consume_uploaded_entries deletes the temp file once the callback returns, but the parser
     # re-reads the file for every query (general_info/processes/proc_details) - so copy it to a
     # stable temp path that survives the session, cleaning up the previous upload.
@@ -378,7 +408,7 @@ defmodule Observer.Web.Crashdump.Page do
           {:ok, details} ->
             {:noreply,
              socket
-             |> assign(:details, details)
+             |> assign(:details, visible_details(details, socket.assigns.can_inspect_state))
              |> assign(:details_panel_collapsed, false)
              |> assign(:details_panel_expanded, false)}
 
@@ -475,6 +505,10 @@ defmodule Observer.Web.Crashdump.Page do
 
     assign(socket, :rows, rows)
   end
+
+  # Dropped here, before the details reach the assigns, rather than in the template.
+  defp visible_details(details, true), do: details
+  defp visible_details(details, false), do: Map.drop(details, @state_detail_keys)
 
   defp details_rows(details) do
     main = ~w(state init_func parent start_time current_func msg_q_len reds memory stack_heap

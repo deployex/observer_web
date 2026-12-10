@@ -93,8 +93,10 @@ defmodule ObserverWeb.Monitor.ProcessPort do
     updated_monitored_ids =
       Enum.reduce(monitored_ids, %{}, fn
         {pid, process_info}, acc when is_pid(pid) ->
-          case Apps.Process.info(pid) do
-            %Apps.Process{memory: memory} ->
+          # Only the memory figures are published, so skip the state and dictionary a full
+          # Apps.Process.info/1 would read from the process on every refresh.
+          case Apps.Process.memory(pid) do
+            %{} = memory ->
               :telemetry.execute(
                 process_info.event,
                 Map.merge(empty_memory_data(pid), memory),
