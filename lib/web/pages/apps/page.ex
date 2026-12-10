@@ -757,7 +757,10 @@ defmodule Observer.Web.Apps.Page do
     case Helpers.parse_identifier(request_id) do
       {:pid, pid} ->
         current_selected_id = %Identifier{
-          info: Apps.Process.info(pid, get_state_timeout),
+          info:
+            Apps.Process.info(pid, get_state_timeout,
+              inspect_state?: Resolver.can?(:inspect_state, socket.assigns.access)
+            ),
           id_string: request_id,
           type: "pid",
           node: node,

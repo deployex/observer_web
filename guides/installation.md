@@ -164,6 +164,60 @@ After you've verified that the dashboard is loading you'll probably want to rest
 dashboard via authentication, either with a [custom resolver's][ac] access controls or [Basic
 Auth][ba].
 
+### Running in production
+
+The installer mounts the dashboard inside the `:dev_routes` conditional, with the default
+resolver, which lets every visitor do everything. Before mounting it anywhere else, go through
+this list:
+
+1. **Mount it behind your own authentication.** Put `observer_dashboard/2` (and
+   `observer_api/2`, if you use it) inside a scope whose pipeline already authenticates the
+   request. Observer Web has no login of its own.
+
+2. **Pass a resolver, and deny by default.** Without one, access is `:all` for everybody who
+   reaches the route. Return `{:forbidden, path}` for anyone who is not meant to be there:
+
+   ```elixir
+   defmodule MyApp.ObserverResolver do
+     @behaviour Observer.Web.Resolver
+
+     @impl true
+     def resolve_user(conn), do: conn.assigns[:current_user]
+
+     @impl true
+     def resolve_access(%{role: :sre}), do: :all
+     def resolve_access(%{role: :engineer}), do: :read_only
+     def resolve_access(_user), do: {:forbidden, "/"}
+   end
+   ```
+
+   ```elixir
+   scope "/admin" do
+     pipe_through [:browser, :require_authenticated_user]
+
+     observer_dashboard "/observer", resolver: MyApp.ObserverResolver
+   end
+   ```
+
+3. **Start with `:read_only`.** It shows processes, tables, metrics and topology, and blocks
+   everything that changes the system or exposes what it holds: killing a process, closing a
+   port, sending a message, forcing garbage collection, starting a trace, reading a process's
+   state, dictionary or LiveView assigns (`:inspect_state`) and uploading a crash dump
+   (`:upload_crashdump`). Grant individual actions with a keyword list when a role needs them -
+   see [`resolve_access/1`][ac].
+
+4. **Treat `:inspect_state` and tracing as access to production data.** Process state can hold
+   credentials, tokens and user records, and a trace shows function arguments. Give them to
+   the people who would be allowed to open a remote console.
+
+5. **Leave the data opt-ins off until you need them.** `table_content_inspection` shows table
+   rows and `crashdump_dirs` lists dumps, which contain the state of every process at crash
+   time, to everyone who can open the dashboard - see the sections below.
+
+6. **Protect the JSON API the same way.** It is read-only and never returns process state,
+   but it does describe your runtime. Both `:all` and `:read_only` may call it; only
+   `{:forbidden, _}` is refused.
+
 ### Customize the Dashboard
 
 Web customization is done through the `Observer.Web.Resolver` behaviour. It allows you to enable

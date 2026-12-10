@@ -1,6 +1,7 @@
 defmodule Observer.Web.Crashdump.PageLiveTest do
   use Observer.Web.ConnCase, async: false
 
+  import Mock
   import Mox
 
   alias Observer.Web.Mocks.RpcStubber
@@ -27,6 +28,13 @@ defmodule Observer.Web.Crashdump.PageLiveTest do
 
   defp restore(key, nil), do: Application.delete_env(:observer_web, key)
   defp restore(key, value), do: Application.put_env(:observer_web, key, value)
+
+  # The row labels of the process details panel.
+  defp detail_labels(html) do
+    ~r/<td class="py-1 pr-4 font-semibold[^"]*">\s*([^<]+?)\s*<\/td>/
+    |> Regex.scan(html, capture: :all_but_first)
+    |> List.flatten()
+  end
 
   defp await_loaded(index_live, retries \\ 100)
 
@@ -121,6 +129,8 @@ defmodule Observer.Web.Crashdump.PageLiveTest do
       |> render_click()
 
     assert html =~ "stack dump"
+    assert "stack dump" in detail_labels(html)
+    refute html =~ ~s(id="crashdump-state-hidden")
 
     html =
       index_live
@@ -140,5 +150,84 @@ defmodule Observer.Web.Crashdump.PageLiveTest do
     |> render_click()
 
     assert render(index_live) =~ "erl_crash.dump"
+  end
+
+  describe "read-only access" do
+    test "does not offer or register the upload", %{conn: conn} do
+      Application.delete_env(:observer_web, :crashdump_dirs)
+
+      RpcStubber.defaults()
+      TelemetryStubber.defaults()
+
+      {:ok, index_live, html} = live(conn, "/observer-read-only/crashdump")
+
+      assert html =~ ~s(id="crashdump-upload-forbidden")
+      refute html =~ "Upload a crash dump"
+      refute has_element?(index_live, "#crashdump-upload-form")
+
+      # No upload was registered on the LiveView, so a client cannot push a file at all.
+      refute Map.has_key?(:sys.get_state(index_live.pid).socket.assigns, :uploads)
+    end
+
+    test "blocks the upload event sent directly", %{conn: conn} do
+      RpcStubber.defaults()
+      TelemetryStubber.defaults()
+
+      {:ok, index_live, _html} = live(conn, "/observer-read-only/crashdump")
+
+      Process.flag(:trap_exit, true)
+
+      catch_exit(render_submit(index_live, "crashdump-upload", %{}))
+
+      assert_receive {:EXIT, _pid, {%Observer.Web.AccessError{}, _stacktrace}}
+    end
+
+    test "loads a host dump but hides what the dumped process held", %{conn: conn} do
+      %{dir: dir} = CrashdumpFixtures.ensure_dump!()
+      Application.put_env(:observer_web, :crashdump_dirs, [dir])
+
+      RpcStubber.defaults()
+      TelemetryStubber.defaults()
+
+      {:ok, index_live, _html} = live(conn, "/observer-read-only/crashdump")
+
+      index_live
+      |> element("#crashdump-load-0", "LOAD")
+      |> render_click()
+
+      await_loaded(index_live)
+
+      html =
+        index_live
+        |> element("#crashdump-select-row-0")
+        |> render_click()
+
+      assert html =~ ~s(id="crashdump-state-hidden")
+
+      labels = detail_labels(html)
+
+      # What the process was is still shown; what it held is not.
+      assert "memory" in labels
+      assert "reds" in labels
+
+      for hidden <- ["int state", "dict", "msg q", "last calls", "stack dump"] do
+        refute hidden in labels
+      end
+    end
+  end
+
+  test "does not register the upload when the parser is unavailable", %{conn: conn} do
+    Application.delete_env(:observer_web, :crashdump_dirs)
+
+    RpcStubber.defaults()
+    TelemetryStubber.defaults()
+
+    with_mock ObserverWeb.Crashdump, [:passthrough], available?: fn -> false end do
+      {:ok, index_live, html} = live(conn, "/observer/crashdump")
+
+      assert html =~ "application is not available on this node"
+      refute has_element?(index_live, "#crashdump-upload-form")
+      refute html =~ ~s(id="crashdump-upload-forbidden")
+    end
   end
 end

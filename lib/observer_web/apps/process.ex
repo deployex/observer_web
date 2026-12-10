@@ -41,7 +41,7 @@ defmodule ObserverWeb.Apps.Process do
             status: :running | :waiting | :exiting | :garbage_collecting | :suspended | :runnable,
             class: :supervisor | :application | :unknown | atom()
           },
-          state: String.t(),
+          state: String.t() | nil,
           dictionary: keyword() | nil,
           phx_lv_socket: Phoenix.LiveView.Socket.t() | nil
         }
@@ -84,13 +84,45 @@ defmodule ObserverWeb.Apps.Process do
     :monitors
   ]
 
+  @process_memory [
+    :memory,
+    :total_heap_size,
+    :heap_size,
+    :stack_size,
+    :garbage_collection
+  ]
+
   @doc """
   Creates a complete overview of process stats based on the given `pid`.
+
+  ## Options
+
+    * `:inspect_state?` - whether to read what the process holds: its state, its process
+      dictionary and, for a LiveView, its socket. Defaults to `true`. When `false` the state is
+      never requested with `:sys.get_state/2` and `state`, `dictionary` and `phx_lv_socket`
+      come back as `nil`, so the process can be shown to a user who may not see its data
+      (see the `:inspect_state` action in `Observer.Web.Resolver`).
   """
-  @spec info(pid :: pid(), timeout :: non_neg_integer()) ::
+  @spec info(pid :: pid(), timeout :: non_neg_integer(), opts :: keyword()) ::
           :undefined | ObserverWeb.Apps.Process.t()
-  def info(pid, timeout \\ @default_get_state_timeout) do
-    process_info(pid, @process_full, &structure_full/3, timeout)
+  def info(pid, timeout \\ @default_get_state_timeout, opts \\ []) do
+    inspect_state? = Keyword.get(opts, :inspect_state?, true)
+
+    process_info(pid, @process_full, &structure_full(&1, &2, &3, inspect_state?), timeout)
+  end
+
+  @doc """
+  Reads only the memory figures of `pid`, the same map `info/3` returns under `:memory`.
+
+  It asks for nothing else - no state, no dictionary, no `:sys` call into the process - so it
+  is the one to use from a poller.
+  """
+  @spec memory(pid :: pid()) :: :undefined | map()
+  def memory(pid) do
+    case Rpc.pinfo(pid, @process_memory) do
+      :undefined -> :undefined
+      data -> structure_memory(data)
+    end
   end
 
   @spec state(pid :: pid(), timeout :: non_neg_integer()) :: {:ok, any()} | {:error, String.t()}
@@ -147,29 +179,12 @@ defmodule ObserverWeb.Apps.Process do
 
   # Structurers
 
-  defp structure_full(data, pid, timeout) do
-    gc = Keyword.get(data, :garbage_collection, [])
+  defp structure_full(data, pid, timeout, inspect_state?) do
     dictionary = Keyword.get(data, :dictionary)
 
     meta = structure_meta(data, pid)
 
-    {state, phx_lv_socket} =
-      if meta.class in [:unknown, :application] do
-        {"Could not retrieve the state for pid: #{inspect(pid)}. Reason: state is not available - see Overview class for more information",
-         nil}
-      else
-        case state(pid, timeout) do
-          {:ok, %{socket: %Phoenix.LiveView.Socket{}} = state} ->
-            new_state = %{state | socket: "Phoenix.LiveView.Socket", components: "hidden"}
-            {to_string(:io_lib.format("~tp", [new_state])), state.socket}
-
-          {:ok, state} ->
-            {to_string(:io_lib.format("~tp", [state])), nil}
-
-          {:error, reason} ->
-            {reason, nil}
-        end
-      end
+    {state, phx_lv_socket} = structure_state(pid, meta, timeout, inspect_state?)
 
     %__MODULE__{
       pid: pid,
@@ -187,18 +202,48 @@ defmodule ObserverWeb.Apps.Process do
         monitored_by: Keyword.get(data, :monitored_by, nil),
         monitors: Keyword.get(data, :monitors, nil)
       },
-      memory: %{
-        total: Keyword.get(data, :memory, 0),
-        stack_and_heap: Keyword.get(data, :total_heap_size, 0),
-        heap_size: Keyword.get(data, :heap_size, 0),
-        stack_size: Keyword.get(data, :stack_size, 0),
-        gc_min_heap_size: Keyword.get(gc, :min_heap_size, 0),
-        gc_full_sweep_after: Keyword.get(gc, :fullsweep_after, 0)
-      },
+      memory: structure_memory(data),
       meta: meta,
       state: state,
-      dictionary: dictionary,
+      # The dictionary is still read above (label, ancestors and initial call come from it),
+      # but it is only handed back when its contents may be shown.
+      dictionary: if(inspect_state?, do: dictionary),
       phx_lv_socket: phx_lv_socket
+    }
+  end
+
+  defp structure_state(_pid, _meta, _timeout, false), do: {nil, nil}
+
+  defp structure_state(pid, %{class: class}, _timeout, true)
+       when class in [:unknown, :application] do
+    {"Could not retrieve the state for pid: #{inspect(pid)}. Reason: state is not available - see Overview class for more information",
+     nil}
+  end
+
+  defp structure_state(pid, _meta, timeout, true) do
+    case state(pid, timeout) do
+      {:ok, %{socket: %Phoenix.LiveView.Socket{}} = state} ->
+        new_state = %{state | socket: "Phoenix.LiveView.Socket", components: "hidden"}
+        {to_string(:io_lib.format("~tp", [new_state])), state.socket}
+
+      {:ok, state} ->
+        {to_string(:io_lib.format("~tp", [state])), nil}
+
+      {:error, reason} ->
+        {reason, nil}
+    end
+  end
+
+  defp structure_memory(data) do
+    gc = Keyword.get(data, :garbage_collection, [])
+
+    %{
+      total: Keyword.get(data, :memory, 0),
+      stack_and_heap: Keyword.get(data, :total_heap_size, 0),
+      heap_size: Keyword.get(data, :heap_size, 0),
+      stack_size: Keyword.get(data, :stack_size, 0),
+      gc_min_heap_size: Keyword.get(gc, :min_heap_size, 0),
+      gc_full_sweep_after: Keyword.get(gc, :fullsweep_after, 0)
     }
   end
 
