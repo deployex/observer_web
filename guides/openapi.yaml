@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Observer Web JSON API
-  version: "1.0"
+  version: "1.1"
   description: |
     A read-only JSON API over the same collectors Observer Web's dashboard pages use: process
     ranking, ETS/Mnesia tables, network endpoints, running applications and system info for any
@@ -14,8 +14,13 @@ info:
     uses: a `{:forbidden, _}` access renders every path below as 403, a `:read_only` or `:all`
     access is otherwise accepted since every endpoint here only reads.
 
-    Every path accepts an optional `node` query parameter (any node currently visible in the
-    cluster; anything else is a 404) and defaults to the node the API is mounted on.
+    Most paths accept an optional `node` query parameter (any node currently visible in the
+    cluster; anything else is a 404) and default to the node the API is mounted on. The
+    exceptions say so in their own description.
+
+    A `hint` property appears only on an empty result whose cause is configuration rather
+    than the system being quiet. It is prose for whoever reads the response, not a stable
+    identifier.
   license:
     name: MIT
     url: https://github.com/deployex/observer_web/blob/main/LICENSE.md
@@ -40,7 +45,7 @@ tags:
   - name: system
     description: Runtime info, VM limits and allocator utilization
   - name: processes
-    description: Busiest processes, ranked
+    description: Busiest processes, ranked, and one process in detail
   - name: tables
     description: ETS and Mnesia tables
   - name: network
@@ -50,7 +55,7 @@ tags:
   - name: metrics
     description: Telemetry's tracked services and their metric time series
   - name: apps
-    description: Running OTP applications
+    description: Running OTP applications and their supervision trees
   - name: crashdump
     description: Crash dump files found on the dashboard's own host
 
@@ -137,6 +142,118 @@ components:
         current_function:
           type: string
           example: "Module.function/2"
+    ProcessDetail:
+      type: object
+      description: >
+        One process in detail. Its state, process dictionary and messages are never read or
+        returned.
+      properties:
+        node:
+          type: string
+        pid:
+          type: string
+          example: "#PID<0.123.0>"
+        registered_name:
+          type: string
+          nullable: true
+          example: "MyApp.Worker"
+        label:
+          type: string
+          nullable: true
+          description: The `Process.set_label/1` label, if the process set one.
+        status:
+          type: string
+          example: waiting
+        class:
+          type: string
+          description: >
+            `supervisor`, `application`, the behaviour module reported by `:sys.get_status/2`
+            (e.g. `gen_server`), or `unknown` when the process isn't an OTP process or didn't
+            answer in time.
+          example: gen_server
+        initial_call:
+          type: string
+          example: "MyApp.Worker.init/1"
+        current_function:
+          type: string
+          example: "gen_server.loop/7"
+        priority:
+          type: string
+          example: normal
+        trap_exit:
+          type: boolean
+        message_queue_len:
+          type: integer
+        memory:
+          type: object
+          description: Sizes as reported by `Process.info/2` (`total` in bytes, the rest in words).
+          properties:
+            total:
+              type: integer
+            stack_and_heap:
+              type: integer
+            heap_size:
+              type: integer
+            stack_size:
+              type: integer
+            gc_min_heap_size:
+              type: integer
+            gc_full_sweep_after:
+              type: integer
+        relations:
+          type: object
+          properties:
+            group_leader:
+              type: string
+              nullable: true
+            ancestors:
+              type: array
+              items:
+                type: string
+            links:
+              type: array
+              nullable: true
+              items:
+                type: string
+            monitors:
+              type: array
+              nullable: true
+              items:
+                type: string
+            monitored_by:
+              type: array
+              nullable: true
+              items:
+                type: string
+    TreeNode:
+      type: object
+      properties:
+        id:
+          type: string
+          nullable: true
+          description: The pid, port or reference; a pid is a valid `pid` for `GET /process`.
+          example: "#PID<0.123.0>"
+        name:
+          type: string
+          description: Registered name, else the process label, else the bare identifier.
+        kind:
+          type: string
+          enum: [application, supervisor, process, port, reference]
+        relation:
+          type: string
+          description: >
+            How the node relates to its parent. A supervisor's children are `link`; a worker's
+            children are the ports and processes it links to, monitors or is monitored by.
+          enum: [link, monitor, monitored_by]
+        children_count:
+          type: integer
+          description: >
+            The real number of children. Greater than the length of `children` when `depth`
+            or `limit` cut the node.
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/TreeNode"
     EtsTable:
       type: object
       properties:
@@ -314,12 +431,19 @@ paths:
               schema:
                 type: object
                 properties:
+                  version:
+                    type: string
+                    description: >
+                      The Observer Web version serving this mount, so a client can tell which
+                      endpoints it supports. Absent before 1.1.1. "unknown" if the
+                      :observer_web application spec isn't loaded.
+                    example: "1.1.1"
                   endpoints:
                     type: array
                     items:
                       type: string
                     example:
-                      [system, processes, ets, mnesia, network, logs, metrics, apps, crashdump]
+                      [system, processes, process, ets, mnesia, network, logs, metrics, apps, crashdump]
                   nodes:
                     type: array
                     items:
@@ -413,13 +537,86 @@ paths:
         "502":
           $ref: "#/components/responses/NodeUnreachable"
 
+  /process:
+    get:
+      tags: [processes]
+      summary: One process in detail
+      description: >
+        Names, status and class, message queue length, memory breakdown and relations of one
+        process. `pid` already identifies its node, so there is no `node` parameter. The
+        process's state, dictionary and messages are never read or returned.
+      operationId: getProcess
+      parameters:
+        - name: pid
+          in: query
+          required: true
+          description: >
+            A pid from `GET /processes` or `GET /apps/tree`. `#PID<0.123.0>`, `<0.123.0>` and
+            `0.123.0` are all accepted.
+          schema:
+            type: string
+            example: "#PID<0.123.0>"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProcessDetail"
+        "400":
+          description: >
+            `pid` is missing, isn't shaped like a pid, or names a node this VM has never been
+            connected to.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [missing pid, invalid pid]
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: The pid's node is no longer visible, or the process is gone.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [unknown node, unknown process]
+        "502":
+          $ref: "#/components/responses/NodeUnreachable"
+
   /ets:
     get:
       tags: [tables]
       summary: ETS tables with size/memory/owner metadata
+      description: >
+        Without `sort_by` and `limit` every table is returned in the node's own order. With
+        either, tables are ranked and bounded. `total` is always the number of tables on the
+        node.
       operationId: getEts
       parameters:
         - $ref: "#/components/parameters/node"
+        - name: sort_by
+          in: query
+          required: false
+          description: Ranks the tables. Falls back to `memory` on an invalid value.
+          schema:
+            type: string
+            enum: [memory, size]
+        - name: limit
+          in: query
+          required: false
+          description: >
+            Ranks the tables by memory (unless `sort_by` says otherwise) and bounds them.
+            Falls back to 50 on an invalid value; capped at 1000.
+          schema:
+            type: integer
+            maximum: 1000
       responses:
         "200":
           description: OK
@@ -430,6 +627,8 @@ paths:
                 properties:
                   node:
                     type: string
+                  total:
+                    type: integer
                   tables:
                     type: array
                     items:
@@ -538,6 +737,9 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/LogHandler"
+                  hint:
+                    type: string
+                    description: Only present when `handlers` is empty.
         "403":
           $ref: "#/components/responses/Forbidden"
         "404":
@@ -691,6 +893,11 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/MetricPoint"
+                  hint:
+                    type: string
+                    description: >
+                      Only present when `points` is empty and no `data_retention_period` is
+                      configured, since history is only kept when it is.
         "400":
           description: Either `node` or `key` is missing.
           content:
@@ -745,6 +952,78 @@ paths:
         "502":
           $ref: "#/components/responses/NodeUnreachable"
 
+  /apps/tree:
+    get:
+      tags: [apps]
+      summary: One application's supervision tree
+      description: >
+        The application master, its supervisors and workers, plus the ports and processes
+        each worker links to or monitors. `depth` is how many levels below the root are
+        expanded and `limit` how many children are listed per node; `children_count` is
+        always the real number.
+      operationId: getAppsTree
+      parameters:
+        - $ref: "#/components/parameters/node"
+        - name: app
+          in: query
+          required: true
+          description: An application name from `GET /apps`.
+          schema:
+            type: string
+            example: my_app
+        - name: depth
+          in: query
+          required: false
+          description: Falls back to 3 on an invalid value; capped at 20.
+          schema:
+            type: integer
+            default: 3
+            maximum: 20
+        - $ref: "#/components/parameters/limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node:
+                    type: string
+                  app:
+                    type: string
+                  depth:
+                    type: integer
+                  limit:
+                    type: integer
+                  tree:
+                    $ref: "#/components/schemas/TreeNode"
+        "400":
+          description: The `app` query parameter is required and wasn't given.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: missing app
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: >
+            `node` didn't match a visible node, or `app` isn't running on it.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [unknown node, unknown app]
+        "502":
+          $ref: "#/components/responses/NodeUnreachable"
+
   /crashdump:
     get:
       tags: [crashdump]
@@ -769,5 +1048,8 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/CrashDump"
+                  hint:
+                    type: string
+                    description: Only present when `configured` is false.
         "403":
           $ref: "#/components/responses/Forbidden"

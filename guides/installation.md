@@ -215,7 +215,7 @@ this list:
    time, to everyone who can open the dashboard - see the sections below.
 
 6. **Protect the JSON API the same way.** It is read-only and never returns process state,
-   but it does describe your runtime. Both `:all` and `:read_only` may call it; only
+   but it does describe your runtime, down to each application's supervision tree. Both `:all` and `:read_only` may call it; only
    `{:forbidden, _}` is refused.
 
 ### Customize the Dashboard
@@ -432,10 +432,11 @@ end
 
 Available endpoints (all accept an optional `?node=` parameter):
 
-- `GET /observer/api` - available endpoints and visible nodes
+- `GET /observer/api` - available endpoints, visible nodes and the Observer Web version
 - `GET /observer/api/system` - runtime info, VM limits and allocator utilization
 - `GET /observer/api/processes?sort_by=memory&limit=50` - etop-style process ranking
-- `GET /observer/api/ets` - ETS tables with size/memory/owner metadata
+- `GET /observer/api/process?pid=<pid>` - one process in detail: status, memory breakdown and relations (never its state)
+- `GET /observer/api/ets?sort_by=memory&limit=50` - ETS tables with size/memory/owner metadata
 - `GET /observer/api/mnesia?limit=50` - Mnesia tables with size/memory/owner metadata, ranked by memory
 - `GET /observer/api/network?limit=50` - inet ports and NIF sockets, each ranked by transfer volume
 - `GET /observer/api/logs` - the node's file-backed `:logger` handlers
@@ -443,6 +444,7 @@ Available endpoints (all accept an optional `?node=` parameter):
 - `GET /observer/api/metrics` - active services Telemetry is tracking and their metric keys
 - `GET /observer/api/metrics/data?node=<service>&key=<metric_key>&from=15&order=asc` - that service's time series for one metric key
 - `GET /observer/api/apps` - running applications
+- `GET /observer/api/apps/tree?app=<name>&depth=3` - one application's supervision tree
 - `GET /observer/api/crashdump` - `erl_crash.dump` files found in the host-allowlisted directories
 
 See `Observer.Web.Api` for details, or `guides/openapi.yaml` for the full OpenAPI description.

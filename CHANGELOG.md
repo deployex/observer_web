@@ -13,6 +13,10 @@
  * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] Register the crash dump upload only when the parser is available and the user may upload
  * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] Read only memory figures when refreshing a monitored process, instead of its full info and state
  * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] Add a "Running in production" checklist to the installation guide
+ * [[`PR-122`](https://github.com/deployex/observer_web/pull/122)] Add `GET /process` to the JSON API: one process in detail, without its state
+ * [[`PR-122`](https://github.com/deployex/observer_web/pull/122)] Add `GET /apps/tree` to the JSON API: an application's supervision tree, bounded by `depth` and `limit`
+ * [[`PR-122`](https://github.com/deployex/observer_web/pull/122)] Add `sort_by`, `limit` and `total` to `GET /ets`, and the Observer Web `version` to the JSON API index
+ * [[`PR-122`](https://github.com/deployex/observer_web/pull/122)] Explain an empty `GET /logs`, `GET /metrics/data` or `GET /crashdump` result with a `hint` when configuration is the cause
  * [[`PR-119`](https://github.com/deployex/observer_web/pull/119)] Count connected Phoenix LiveView sockets from each channel's process dictionary instead of fetching its whole state with `:sys.get_state/2` on every poll
 
 # 🚀 Previous Releases
