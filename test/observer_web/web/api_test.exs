@@ -25,6 +25,7 @@ defmodule Observer.Web.ApiTest do
     assert "network" in endpoints
     assert "logs" in endpoints
     assert "metrics" in endpoints
+    assert "crashdump" in endpoints
     assert to_string(Node.self()) in nodes
   end
 
@@ -355,6 +356,31 @@ defmodule Observer.Web.ApiTest do
     assert %{"version" => _version, "description" => _description} = hd(apps)
   end
 
+  test "GET /crashdump reports not configured when no directory is set", %{conn: conn} do
+    original = Application.get_env(:observer_web, :crashdump_dirs)
+    Application.delete_env(:observer_web, :crashdump_dirs)
+    on_exit(fn -> restore_env(:crashdump_dirs, original) end)
+
+    conn = get(conn, "/observer-api/crashdump")
+
+    assert %{"configured" => false, "dumps" => []} = json_response(conn, 200)
+  end
+
+  test "GET /crashdump lists dump files from the configured directories", %{conn: conn} do
+    original = Application.get_env(:observer_web, :crashdump_dirs)
+    %{dir: dir, path: path} = ObserverWeb.CrashdumpFixtures.ensure_dump!()
+    Application.put_env(:observer_web, :crashdump_dirs, [dir])
+    on_exit(fn -> restore_env(:crashdump_dirs, original) end)
+
+    conn = get(conn, "/observer-api/crashdump")
+
+    assert %{"configured" => true, "dumps" => [dump]} = json_response(conn, 200)
+    assert dump["path"] == path
+    assert dump["name"] == "erl_crash.dump"
+    assert is_integer(dump["size"])
+    assert is_integer(dump["mtime"])
+  end
+
   test "unknown nodes are rejected with a 404", %{conn: conn} do
     conn = get(conn, "/observer-api/system?node=unknown@nohost")
 
@@ -398,4 +424,7 @@ defmodule Observer.Web.ApiTest do
       File.rm(path)
     end)
   end
+
+  defp restore_env(key, nil), do: Application.delete_env(:observer_web, key)
+  defp restore_env(key, value), do: Application.put_env(:observer_web, key, value)
 end

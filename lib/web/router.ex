@@ -288,6 +288,8 @@ defmodule Observer.Web.Router do
           as: false
 
         get "/apps", Observer.Web.Api, [action: :apps, resolver: resolver], as: false
+
+        get "/crashdump", Observer.Web.Api, [action: :crashdump, resolver: resolver], as: false
       end
     end
   end

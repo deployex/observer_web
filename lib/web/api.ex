@@ -10,8 +10,8 @@ defmodule Observer.Web.Api do
   ## Endpoints
 
   Most endpoints accept an optional `node` query parameter (defaults to the local node). The
-  value must match a node currently visible in the cluster, anything else is a `404`. `/metrics`
-  and `/metrics/data` are the exceptions - see below.
+  value must match a node currently visible in the cluster, anything else is a `404`. `/metrics`,
+  `/metrics/data` and `/crashdump` are the exceptions - see below.
 
   * `GET /` - available endpoints and visible nodes.
   * `GET /system` - runtime info, VM limits, allocator utilization (`ObserverWeb.SystemInfo`).
@@ -41,6 +41,10 @@ defmodule Observer.Web.Api do
     limitation, not one specific to this API) - so a node going down mid-window shows up as
     missing points, not a `502`.
   * `GET /apps` - running applications with description and version (`ObserverWeb.Apps`).
+  * `GET /crashdump` - `erl_crash.dump` files found in the host-allowlisted `:crashdump_dirs`
+    (`ObserverWeb.Crashdump`), newest first. Takes no `node` parameter - dumps are only ever
+    read from the dashboard's own host, never fetched from a remote node. `configured: false`
+    with an empty `dumps` list when no directory is configured.
 
   Access control goes through the same `Observer.Web.Resolver` used by the dashboard:
   `{:forbidden, _}` access renders a `403`. Since every endpoint is read-only, both `:all` and
@@ -52,6 +56,7 @@ defmodule Observer.Web.Api do
   import Plug.Conn
 
   alias Observer.Web.Resolver
+  alias ObserverWeb.Crashdump
   alias ObserverWeb.Ets
   alias ObserverWeb.Logs
   alias ObserverWeb.Mnesia
@@ -60,7 +65,7 @@ defmodule Observer.Web.Api do
   alias ObserverWeb.SystemInfo
   alias ObserverWeb.Telemetry
 
-  @endpoints ~w(system processes ets mnesia network logs metrics apps)
+  @endpoints ~w(system processes ets mnesia network logs metrics apps crashdump)
 
   @sort_by_values %{
     "reductions" => :reductions,
@@ -110,6 +115,10 @@ defmodule Observer.Web.Api do
   # rather than the distributed-node list, so they skip the generic resolve_node/1 path.
   defp dispatch(conn, :metrics), do: render_metrics(conn)
   defp dispatch(conn, :metrics_data), do: render_metrics_data(conn)
+
+  # Crash dumps are only ever read from the dashboard's own host, so there's no node to
+  # resolve at all - this also skips resolve_node/1.
+  defp dispatch(conn, :crashdump), do: render_crashdump(conn)
 
   defp dispatch(conn, action) do
     case resolve_node(conn.query_params["node"]) do
@@ -251,6 +260,13 @@ defmodule Observer.Web.Api do
   rescue
     # Apps.list is not error-shaped: a node vanishing mid-request surfaces as a raise.
     error -> send_json(conn, 502, %{error: "could not read node", reason: inspect(error)})
+  end
+
+  defp render_crashdump(conn) do
+    case Crashdump.list_dumps() do
+      {:ok, dumps} -> send_json(conn, 200, %{configured: true, dumps: dumps})
+      {:error, :not_configured} -> send_json(conn, 200, %{configured: false, dumps: []})
+    end
   end
 
   defp render_metrics(conn) do

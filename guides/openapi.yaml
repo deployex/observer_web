@@ -51,6 +51,8 @@ tags:
     description: Telemetry's tracked services and their metric time series
   - name: apps
     description: Running OTP applications
+  - name: crashdump
+    description: Crash dump files found on the dashboard's own host
 
 components:
   parameters:
@@ -282,6 +284,21 @@ components:
           type: object
         measurements:
           type: object
+    CrashDump:
+      type: object
+      properties:
+        path:
+          type: string
+          example: "/var/log/my_app/crashdumps/erl_crash.dump"
+        name:
+          type: string
+          example: erl_crash.dump
+        size:
+          type: integer
+          description: Bytes.
+        mtime:
+          type: integer
+          description: Unix timestamp, in seconds.
 
 paths:
   /:
@@ -301,7 +318,8 @@ paths:
                     type: array
                     items:
                       type: string
-                    example: [system, processes, ets, mnesia, network, logs, metrics, apps]
+                    example:
+                      [system, processes, ets, mnesia, network, logs, metrics, apps, crashdump]
                   nodes:
                     type: array
                     items:
@@ -726,3 +744,30 @@ paths:
           $ref: "#/components/responses/UnknownNode"
         "502":
           $ref: "#/components/responses/NodeUnreachable"
+
+  /crashdump:
+    get:
+      tags: [crashdump]
+      summary: Crash dump files found in the host-allowlisted directories
+      description: >
+        Unlike every other endpoint here, this one takes no `node` parameter: dumps are only
+        ever read from the dashboard's own host, never fetched from a remote node.
+        `configured: false` with an empty `dumps` list means no directory is configured - the
+        feature's off state, not an error.
+      operationId: getCrashdump
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured:
+                    type: boolean
+                  dumps:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CrashDump"
+        "403":
+          $ref: "#/components/responses/Forbidden"
