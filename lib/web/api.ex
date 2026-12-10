@@ -22,6 +22,10 @@ defmodule Observer.Web.Api do
     running on the node.
   * `GET /network?limit=50` - inet ports and NIF sockets, each ranked by transfer volume and
     independently bounded by `limit` (`ObserverWeb.Network`).
+  * `GET /logs` - the node's file-backed `:logger` handlers (`ObserverWeb.Logs`).
+  * `GET /logs/tail?file=<path>&max_bytes=65536` - the last chunk of one of those files.
+    `file` must exactly match a path from `/logs`; `400` if it's missing, `404` if it doesn't
+    match a handler.
   * `GET /apps` - running applications with description and version (`ObserverWeb.Apps`).
 
   Access control goes through the same `Observer.Web.Resolver` used by the dashboard:
@@ -35,12 +39,13 @@ defmodule Observer.Web.Api do
 
   alias Observer.Web.Resolver
   alias ObserverWeb.Ets
+  alias ObserverWeb.Logs
   alias ObserverWeb.Mnesia
   alias ObserverWeb.Network
   alias ObserverWeb.Processes
   alias ObserverWeb.SystemInfo
 
-  @endpoints ~w(system processes ets mnesia network apps)
+  @endpoints ~w(system processes ets mnesia network logs apps)
 
   @sort_by_values %{
     "reductions" => :reductions,
@@ -179,6 +184,38 @@ defmodule Observer.Web.Api do
     end
   end
 
+  defp render(conn, :logs, node) do
+    case Logs.list_handlers(node) do
+      {:ok, handlers} ->
+        send_json(conn, 200, %{node: to_string(node), handlers: handlers})
+
+      {:error, reason} ->
+        send_json(conn, 502, %{error: "could not read node", reason: inspect(reason)})
+    end
+  end
+
+  defp render(conn, :logs_tail, node) do
+    case conn.query_params["file"] do
+      nil ->
+        send_json(conn, 400, %{error: "missing file"})
+
+      file ->
+        max_bytes = parse_max_bytes(conn.query_params["max_bytes"])
+        result = if max_bytes, do: Logs.tail(node, file, max_bytes), else: Logs.tail(node, file)
+
+        case result do
+          {:ok, tail} ->
+            send_json(conn, 200, %{node: to_string(node), file: file, tail: tail})
+
+          {:error, :not_a_logger_file} ->
+            send_json(conn, 404, %{error: "unknown file"})
+
+          {:error, reason} ->
+            send_json(conn, 502, %{error: "could not read node", reason: inspect(reason)})
+        end
+    end
+  end
+
   defp render(conn, :apps, node) do
     send_json(conn, 200, %{node: to_string(node), applications: ObserverWeb.Apps.list(node)})
   rescue
@@ -224,11 +261,26 @@ defmodule Observer.Web.Api do
   defp known_nodes, do: [Node.self() | Node.list()]
 
   defp parse_limit(value) do
-    case Integer.parse(value || "") do
-      {limit, ""} when limit > 0 -> min(limit, @max_limit)
-      _invalid -> @default_limit
+    case parse_positive_integer(value) do
+      nil -> @default_limit
+      limit -> min(limit, @max_limit)
     end
   end
+
+  # No default fallback here, unlike parse_limit/1: Logs.tail/2's own default kicks in when
+  # this returns nil, so an invalid or absent value behaves exactly like an absent one.
+  defp parse_max_bytes(value), do: parse_positive_integer(value)
+
+  # Plug decodes a nested query param (e.g. `limit[a]=1`) into a map, not a binary - matching
+  # on `is_binary` up front avoids Integer.parse/1's FunctionClauseError on anything else.
+  defp parse_positive_integer(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, ""} when int > 0 -> int
+      _invalid -> nil
+    end
+  end
+
+  defp parse_positive_integer(_non_binary), do: nil
 
   # sobelow_skip ["XSS.SendResp"]
   # Sobelow flags any send_resp/2 body as potential XSS since it can't verify the response is

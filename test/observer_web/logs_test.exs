@@ -30,7 +30,7 @@ defmodule ObserverWeb.LogsTest do
         File.rm(path)
       end)
 
-      handlers = Logs.list_handlers(Node.self())
+      assert {:ok, handlers} = Logs.list_handlers(Node.self())
 
       assert %{id: :observer_web_logs_test, module: :logger_std_h, file: ^path} =
                Enum.find(handlers, &(&1.id == :observer_web_logs_test))
@@ -38,12 +38,12 @@ defmodule ObserverWeb.LogsTest do
       refute Enum.any?(handlers, &(&1.id == :default))
     end
 
-    test "returns an empty list when the node is unreachable" do
+    test "reports unreachable nodes instead of degrading to an empty list" do
       stub(ObserverWeb.RpcMock, :call, fn _node, _module, _function, _args, _timeout ->
         {:badrpc, :nodedown}
       end)
 
-      assert Logs.list_handlers(:unreachable@nohost) == []
+      assert {:error, :nodedown} = Logs.list_handlers(:unreachable@nohost)
     end
   end
 

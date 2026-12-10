@@ -23,6 +23,7 @@ defmodule Observer.Web.ApiTest do
     assert "processes" in endpoints
     assert "mnesia" in endpoints
     assert "network" in endpoints
+    assert "logs" in endpoints
     assert to_string(Node.self()) in nodes
   end
 
@@ -58,6 +59,13 @@ defmodule Observer.Web.ApiTest do
     conn = get(conn, "/observer-api/processes?sort_by=bogus&limit=bogus")
 
     assert %{"sort_by" => "reductions", "processes" => rows} = json_response(conn, 200)
+    assert length(rows) <= 50
+  end
+
+  test "GET /processes does not crash on a nested limit query param", %{conn: conn} do
+    conn = get(conn, "/observer-api/processes?limit[a]=1")
+
+    assert %{"processes" => rows} = json_response(conn, 200)
     assert length(rows) <= 50
   end
 
@@ -131,6 +139,105 @@ defmodule Observer.Web.ApiTest do
     assert %{"error" => "could not read node"} = json_response(conn, 502)
   end
 
+  test "GET /logs lists file-backed logger handlers", %{conn: conn} do
+    path = scratch_log_path()
+    File.write!(path, "hello\n")
+    add_handler(:api_test_logs_handler, path)
+
+    conn = get(conn, "/observer-api/logs")
+
+    assert %{"handlers" => handlers} = json_response(conn, 200)
+
+    assert %{"id" => "api_test_logs_handler", "file" => ^path} =
+             Enum.find(handlers, &(&1["id"] == "api_test_logs_handler"))
+  end
+
+  test "GET /logs/tail reads the end of a file-backed handler", %{conn: conn} do
+    path = scratch_log_path()
+    File.write!(path, "line one\nline two\n")
+    add_handler(:api_test_tail_handler, path)
+
+    conn = get(conn, "/observer-api/logs/tail?file=#{URI.encode_www_form(path)}")
+
+    assert %{"node" => node, "file" => ^path, "tail" => tail} = json_response(conn, 200)
+    assert node == to_string(Node.self())
+    assert %{"content" => content, "truncated?" => false} = tail
+    assert content =~ "line two"
+  end
+
+  test "GET /logs/tail bounds the read with max_bytes", %{conn: conn} do
+    path = scratch_log_path()
+    File.write!(path, String.duplicate("x", 1_000) <> "\ntail\n")
+    add_handler(:api_test_tail_bounded_handler, path)
+
+    conn =
+      get(conn, "/observer-api/logs/tail?file=#{URI.encode_www_form(path)}&max_bytes=10")
+
+    assert %{"tail" => %{"truncated?" => true, "content" => content}} = json_response(conn, 200)
+    assert content =~ "tail"
+  end
+
+  test "GET /logs/tail without a file returns a 400", %{conn: conn} do
+    conn = get(conn, "/observer-api/logs/tail")
+
+    assert %{"error" => "missing file"} = json_response(conn, 400)
+  end
+
+  test "GET /logs/tail rejects a path that isn't a known logger file", %{conn: conn} do
+    conn = get(conn, "/observer-api/logs/tail?file=/etc/passwd")
+
+    assert %{"error" => "unknown file"} = json_response(conn, 404)
+  end
+
+  test "GET /logs/tail reports a tail read failure with a 502", %{conn: conn} do
+    path = scratch_log_path()
+    File.write!(path, "hello\n")
+
+    stub(ObserverWeb.RpcMock, :call, fn
+      _node, :logger, :get_handler_config, [], _timeout ->
+        [%{id: :api_test_unreachable_handler, module: :logger_std_h, config: %{file: path}}]
+
+      _node, :erl_eval, :exprs, _args, _timeout ->
+        {:badrpc, :nodedown}
+    end)
+
+    conn = get(conn, "/observer-api/logs/tail?file=#{URI.encode_www_form(path)}")
+
+    assert %{"error" => "could not read node"} = json_response(conn, 502)
+  end
+
+  test "GET /logs reports unreachable nodes with a 502, not an empty list", %{conn: conn} do
+    stub(ObserverWeb.RpcMock, :call, fn _node, _module, _function, _args, _timeout ->
+      {:badrpc, :nodedown}
+    end)
+
+    conn = get(conn, "/observer-api/logs")
+
+    assert %{"error" => "could not read node"} = json_response(conn, 502)
+  end
+
+  test "GET /logs/tail reports unreachable nodes with a 502, not an unknown-file 404",
+       %{conn: conn} do
+    stub(ObserverWeb.RpcMock, :call, fn _node, _module, _function, _args, _timeout ->
+      {:badrpc, :nodedown}
+    end)
+
+    conn = get(conn, "/observer-api/logs/tail?file=/var/log/app.log")
+
+    assert %{"error" => "could not read node"} = json_response(conn, 502)
+  end
+
+  test "GET /logs/tail does not crash on a nested max_bytes query param", %{conn: conn} do
+    path = scratch_log_path()
+    File.write!(path, "line one\nline two\n")
+    add_handler(:api_test_nested_param_handler, path)
+
+    conn = get(conn, "/observer-api/logs/tail?file=#{URI.encode_www_form(path)}&max_bytes[a]=1")
+
+    assert %{"tail" => %{"content" => content}} = json_response(conn, 200)
+    assert content =~ "line two"
+  end
+
   test "GET /apps lists running applications", %{conn: conn} do
     conn = get(conn, "/observer-api/apps")
 
@@ -165,5 +272,21 @@ defmodule Observer.Web.ApiTest do
     conn = get(conn, "/observer-api-limited/")
 
     assert json_response(conn, 403)
+  end
+
+  defp scratch_log_path do
+    Path.join(
+      System.tmp_dir!(),
+      "observer_web_api_test_#{System.unique_integer([:positive])}.log"
+    )
+  end
+
+  defp add_handler(id, path) do
+    :ok = :logger.add_handler(id, :logger_std_h, %{config: %{file: to_charlist(path)}})
+
+    on_exit(fn ->
+      :logger.remove_handler(id)
+      File.rm(path)
+    end)
   end
 end

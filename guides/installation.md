@@ -384,6 +384,8 @@ Available endpoints (all accept an optional `?node=` parameter):
 - `GET /observer/api/ets` - ETS tables with size/memory/owner metadata
 - `GET /observer/api/mnesia?limit=50` - Mnesia tables with size/memory/owner metadata, ranked by memory
 - `GET /observer/api/network?limit=50` - inet ports and NIF sockets, each ranked by transfer volume
+- `GET /observer/api/logs` - the node's file-backed `:logger` handlers
+- `GET /observer/api/logs/tail?file=<path>&max_bytes=65536` - the last chunk of one of those files
 - `GET /observer/api/apps` - running applications
 
 See `Observer.Web.Api` for details, or `guides/openapi.yaml` for the full OpenAPI description.

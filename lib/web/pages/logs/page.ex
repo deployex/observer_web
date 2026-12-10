@@ -213,7 +213,12 @@ defmodule Observer.Web.Logs.Page do
 
   defp refresh_tail(%{assigns: %{form: form}} = socket) do
     node = selected_service(socket)
-    handlers = Logs.list_handlers(node)
+
+    handlers =
+      case Logs.list_handlers(node) do
+        {:ok, handlers} -> handlers
+        {:error, _reason} -> []
+      end
 
     file = selected_file(form.params["file"], handlers)
     max_bytes = selected_max_bytes(form.params["max_bytes"])

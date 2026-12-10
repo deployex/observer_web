@@ -45,6 +45,8 @@ tags:
     description: ETS and Mnesia tables
   - name: network
     description: inet ports and NIF sockets
+  - name: logs
+    description: File-backed logger handlers and bounded file tails
   - name: apps
     description: Running OTP applications
 
@@ -102,6 +104,16 @@ components:
                 example: could not read node
               reason:
                 type: string
+    MissingFile:
+      description: The `file` query parameter is required and wasn't given.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: string
+                example: missing file
   schemas:
     Process:
       type: object
@@ -213,6 +225,32 @@ components:
           type: string
         version:
           type: string
+    LogHandler:
+      type: object
+      properties:
+        id:
+          type: string
+          example: file_log
+        module:
+          type: string
+          example: logger_std_h
+        file:
+          type: string
+          example: "/var/log/my_app/my_app.log"
+    LogTail:
+      type: object
+      properties:
+        content:
+          type: string
+          description: >
+            The last `max_bytes` of the file. When truncated, the partial first line is
+            dropped so content always starts on a line boundary.
+        size:
+          type: integer
+          description: The file's full size in bytes, regardless of how much was read.
+        truncated?:
+          type: boolean
+          description: Whether `content` is less than the whole file.
 
 paths:
   /:
@@ -232,7 +270,7 @@ paths:
                     type: array
                     items:
                       type: string
-                    example: [system, processes, ets, mnesia, network, apps]
+                    example: [system, processes, ets, mnesia, network, logs, apps]
                   nodes:
                     type: array
                     items:
@@ -424,6 +462,95 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/UnknownNode"
+        "502":
+          $ref: "#/components/responses/NodeUnreachable"
+
+  /logs:
+    get:
+      tags: [logs]
+      summary: The node's file-backed logger handlers
+      description: >
+        Handlers without a file (console/standard_io) are omitted. `file` is the exact value
+        to pass to `GET /logs/tail`.
+      operationId: getLogs
+      parameters:
+        - $ref: "#/components/parameters/node"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node:
+                    type: string
+                  handlers:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/LogHandler"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/UnknownNode"
+        "502":
+          $ref: "#/components/responses/NodeUnreachable"
+
+  /logs/tail:
+    get:
+      tags: [logs]
+      summary: The last chunk of a file-backed logger handler's file
+      description: >
+        `file` must exactly match a `file` value from `GET /logs` - free-form paths are never
+        accepted, so this can't be used to read arbitrary files off the node.
+      operationId: getLogsTail
+      parameters:
+        - $ref: "#/components/parameters/node"
+        - name: file
+          in: query
+          required: true
+          description: One of the node's logger handler files, as reported by `GET /logs`.
+          schema:
+            type: string
+        - name: max_bytes
+          in: query
+          required: false
+          description: >
+            Falls back to 65536 on an invalid or absent value; capped at 1048576 (1 MiB).
+          schema:
+            type: integer
+            default: 65536
+            maximum: 1048576
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node:
+                    type: string
+                  file:
+                    type: string
+                  tail:
+                    $ref: "#/components/schemas/LogTail"
+        "400":
+          $ref: "#/components/responses/MissingFile"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: >
+            Either the `node` query parameter didn't match a visible node, or `file` didn't
+            match one of that node's logger handler files.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [unknown node, unknown file]
         "502":
           $ref: "#/components/responses/NodeUnreachable"
 

@@ -78,23 +78,29 @@ defmodule ObserverWeb.Logs do
   File-backed `:logger` handlers configured on the node.
 
   Handlers without a file (e.g. console/standard_io) are skipped, as is anything with an
-  unexpected config shape.
+  unexpected config shape. Tagged with `:ok`/`:error`, unlike most of this module's dashboard
+  siblings that degrade to an empty list, because a caller otherwise can't tell "node is down"
+  apart from "node has no file handlers" - the two look identical as a bare `[]`.
   """
-  @spec list_handlers(node()) :: [handler()]
+  @spec list_handlers(node()) :: {:ok, [handler()]} | {:error, term()}
   def list_handlers(node) do
     case Rpc.call(node, :logger, :get_handler_config, [], @rpc_timeout) do
       handlers when is_list(handlers) ->
-        Enum.flat_map(handlers, fn
-          %{id: id, module: module, config: %{file: file}}
-          when is_list(file) or is_binary(file) ->
-            [%{id: id, module: module, file: to_string(file)}]
+        {:ok,
+         Enum.flat_map(handlers, fn
+           %{id: id, module: module, config: %{file: file}}
+           when is_list(file) or is_binary(file) ->
+             [%{id: id, module: module, file: to_string(file)}]
 
-          _handler_without_file ->
-            []
-        end)
+           _handler_without_file ->
+             []
+         end)}
 
-      _unavailable ->
-        []
+      {:badrpc, reason} ->
+        {:error, reason}
+
+      unexpected ->
+        {:error, {:unexpected_reply, unexpected}}
     end
   end
 
@@ -108,12 +114,19 @@ defmodule ObserverWeb.Logs do
   @spec tail(node(), String.t(), pos_integer()) :: {:ok, tail()} | {:error, term()}
   def tail(node, file, max_bytes \\ @default_max_bytes) do
     max_bytes = max_bytes |> min(@max_bytes_limit) |> max(1)
-    allowed_files = node |> list_handlers() |> Enum.map(& &1.file)
 
-    if file in allowed_files do
-      bounded_read(node, file, max_bytes)
-    else
-      {:error, :not_a_logger_file}
+    case list_handlers(node) do
+      {:ok, handlers} ->
+        allowed_files = Enum.map(handlers, & &1.file)
+
+        if file in allowed_files do
+          bounded_read(node, file, max_bytes)
+        else
+          {:error, :not_a_logger_file}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
