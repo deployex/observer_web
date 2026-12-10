@@ -504,7 +504,16 @@ defmodule Observer.Web.ApiTest do
     end
 
     test "rejects a malformed pid with a 400", %{conn: conn} do
-      for pid <- ["not-a-pid", "#PID<0.1>", "<0.1.2.3>", "0.1.x", "#Port<0.1>"] do
+      for pid <- [
+            "not-a-pid",
+            "#PID<0.1>",
+            "<0.1.2.3>",
+            "0.1.x",
+            "#Port<0.1>",
+            "<0.1.2",
+            "0.1.2>",
+            "#PID0.1.2"
+          ] do
         conn = get(conn, "/observer-api/process", pid: pid)
 
         assert json_response(conn, 400) == %{"error" => "invalid pid"}

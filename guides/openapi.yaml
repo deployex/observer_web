@@ -435,7 +435,8 @@ paths:
                     type: string
                     description: >
                       The Observer Web version serving this mount, so a client can tell which
-                      endpoints it supports. Absent before 1.1.1.
+                      endpoints it supports. Absent before 1.1.1. "unknown" if the
+                      :observer_web application spec isn't loaded.
                     example: "1.1.1"
                   endpoints:
                     type: array

@@ -388,11 +388,17 @@ defmodule Observer.Web.Api do
   end
 
   # Only a string shaped like a pid reaches list_to_pid/1, which still raises for one that
-  # names a node this VM has never been connected to.
+  # names a node this VM has never been connected to. The three alternatives require `<`/`>`
+  # in matched pairs, never independently - "<0.123.0" or "0.123.0>" is rejected, not silently
+  # accepted as "0.123.0".
   defp parse_pid(value) when is_binary(value) do
-    case Regex.run(~r/\A(?:#PID)?<?(\d+\.\d+\.\d+)>?\z/, value) do
-      [_all, numbers] -> {:ok, :erlang.list_to_pid(~c"<" ++ String.to_charlist(numbers) ++ ~c">")}
-      nil -> {:error, "invalid pid"}
+    case Regex.run(~r/\A(?:#PID<(\d+\.\d+\.\d+)>|<(\d+\.\d+\.\d+)>|(\d+\.\d+\.\d+))\z/, value) do
+      [_all | captures] ->
+        numbers = Enum.find(captures, &(&1 != ""))
+        {:ok, :erlang.list_to_pid(~c"<" ++ String.to_charlist(numbers) ++ ~c">")}
+
+      nil ->
+        {:error, "invalid pid"}
     end
   rescue
     ArgumentError -> {:error, "invalid pid"}
@@ -581,7 +587,14 @@ defmodule Observer.Web.Api do
     Application.get_env(:observer_web, :data_retention_period) not in [nil, 0]
   end
 
-  defp version, do: :observer_web |> Application.spec(:vsn) |> to_string()
+  defp version do
+    case Application.spec(:observer_web, :vsn) do
+      # coveralls-ignore-start
+      nil -> "unknown"
+      # coveralls-ignore-stop
+      vsn -> to_string(vsn)
+    end
+  end
 
   defp known_nodes, do: [Node.self() | Node.list()]
 
