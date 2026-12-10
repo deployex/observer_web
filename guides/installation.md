@@ -15,7 +15,7 @@ You can use the `observer_web.install` task without the `igniter.install` escrip
 First, add `observer_web` and `igniter` to your deps in `mix.exs`:
 
 ```elixir
-{:observer_web, "~> 1.0.0"},
+{:observer_web, "~> 1.1.0"},
 {:igniter, "~> 0.5", only: [:dev]},
 ```
 
@@ -49,7 +49,7 @@ Before installing Observer Web, ensure you have:
 Add `observer_web` as a dependency for your application. Open `mix.exs` and add the following line:
 
 ```elixir
-{:observer_web, "~> 1.0.0"}
+{:observer_web, "~> 1.1.0"}
 ```
 
 Now fetch your dependencies:
@@ -393,6 +393,9 @@ Available endpoints (all accept an optional `?node=` parameter):
 
 See `Observer.Web.Api` for details, or `guides/openapi.yaml` for the full OpenAPI description.
 Access control uses the same `Observer.Web.Resolver` behaviour as the dashboard.
+
+A companion MCP server, `observer-web-mcp`, wraps this API one endpoint per tool, for use from
+Claude, Claude Code, or any other MCP-capable agent.
 
 > #### Protect the API {: .warning}
 >
