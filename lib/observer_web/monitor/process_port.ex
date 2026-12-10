@@ -1,25 +1,27 @@
 defmodule ObserverWeb.Monitor.ProcessPort do
   @moduledoc """
-  This module contains the reporting functions for Beam VM
-  """
+  Publishes the memory of the processes and ports a user chose to monitor, once per poll
+  interval, under a metric named after the identifier (`vm.process.memory.pid_0_123_0.total`).
 
-  import Telemetry.Metrics
+  The samples go straight to `ObserverWeb.Telemetry.push_data/1` rather than through a
+  `:telemetry` event per identifier. Event names have to be atoms, so an event per pid or port
+  would add an atom to the VM - which never frees them - for every identifier ever monitored.
+  """
 
   use GenServer
 
   alias ObserverWeb.Apps
+  alias ObserverWeb.Telemetry
   alias ObserverWeb.Telemetry.Consumer
 
   @default_poll_interval 1_000
 
   @type t :: %__MODULE__{
-          event: String.t(),
-          metric: String.t(),
-          metric_summary: map(),
-          atomized_id: atom()
+          id: String.t(),
+          metric: String.t()
         }
 
-  defstruct [:event, :metric, :metric_summary, :atomized_id]
+  defstruct [:id, :metric]
 
   ### ==========================================================================
   ### Callback functions
@@ -57,13 +59,6 @@ defmodule ObserverWeb.Monitor.ProcessPort do
       nil ->
         id_info = id_to_struct(pid_or_port)
 
-        :telemetry.attach(
-          {__MODULE__, id_info.event, self()},
-          id_info.event,
-          &Consumer.handle_event/4,
-          {[id_info.metric_summary], nil, Node.self()}
-        )
-
         {:reply, {:ok, id_info}, Map.put(monitored_ids, pid_or_port, id_info)}
 
       info ->
@@ -79,10 +74,7 @@ defmodule ObserverWeb.Monitor.ProcessPort do
 
       info ->
         # Add a gap in the chart to indicate that data sending was disabled
-        :telemetry.execute(info.event, empty_memory_data(pid_or_port), %{})
-
-        # Detach the telemetry handler
-        :telemetry.detach({__MODULE__, info.event, self()})
+        publish(info, empty_memory_data(pid_or_port))
 
         {:reply, :ok, Map.drop(monitored_ids, [pid_or_port])}
     end
@@ -97,32 +89,24 @@ defmodule ObserverWeb.Monitor.ProcessPort do
           # Apps.Process.info/1 would read from the process on every refresh.
           case Apps.Process.memory(pid) do
             %{} = memory ->
-              :telemetry.execute(
-                process_info.event,
-                Map.merge(empty_memory_data(pid), memory),
-                %{}
-              )
+              publish(process_info, Map.merge(empty_memory_data(pid), memory))
 
               Map.put(acc, pid, process_info)
 
             :undefined ->
               # NOTE: The process is either dead or not available (remove)
-              :telemetry.detach({__MODULE__, process_info.event, self()})
-
               acc
           end
 
         {port, port_info}, acc when is_port(port) ->
           case Apps.Port.info(port) do
             %Apps.Port{memory: memory} ->
-              :telemetry.execute(port_info.event, %{total: memory}, %{})
+              publish(port_info, %{total: memory})
 
               Map.put(acc, port, port_info)
 
             :undefined ->
               # NOTE: The port is either dead or not available (remove)
-              :telemetry.detach({__MODULE__, port_info.event, self()})
-
               acc
           end
       end)
@@ -187,45 +171,47 @@ defmodule ObserverWeb.Monitor.ProcessPort do
 
   defp empty_memory_data(port) when is_port(port), do: %{total: nil}
 
+  # Shaped exactly like what `Consumer.handle_event/4` builds for a `summary` of the `total`
+  # measurement, so storage and the charts see no difference.
+  defp publish(%__MODULE__{metric: metric}, measurements) do
+    total = measurements[:total]
+
+    Telemetry.push_data(%{
+      metrics: [
+        %Consumer{
+          name: metric,
+          type: "summary",
+          value: total,
+          unit: "",
+          info: info(total),
+          tags: %{}
+        }
+      ],
+      measurements: measurements,
+      reporter: Node.self()
+    })
+  end
+
+  defp info(value) when is_number(value), do: ""
+  defp info(_gap), do: " (WARNING! measurement should be a number)"
+
   defp id_to_struct(pid) when is_pid(pid) do
-    atomized_id =
-      pid
-      |> inspect()
-      |> String.replace(["#PID<"], "pid_")
-      |> String.replace(["."], "_")
-      |> String.replace([">"], "")
-      |> String.to_atom()
+    id = "pid_" <> sanitize(pid, "#PID<")
 
-    event = [:vm, :process, :memory, atomized_id]
-    metric = (event ++ [:total]) |> Enum.join(".")
-    metric_summary = summary(metric)
-
-    %__MODULE__{
-      event: event,
-      metric: metric,
-      metric_summary: metric_summary,
-      atomized_id: atomized_id
-    }
+    %__MODULE__{id: id, metric: "vm.process.memory.#{id}.total"}
   end
 
   defp id_to_struct(port) when is_port(port) do
-    atomized_id =
-      port
-      |> inspect()
-      |> String.replace(["#Port<"], "port_")
-      |> String.replace(["."], "_")
-      |> String.replace([">"], "")
-      |> String.to_atom()
+    id = "port_" <> sanitize(port, "#Port<")
 
-    event = [:vm, :port, :memory, atomized_id]
-    metric = (event ++ [:total]) |> Enum.join(".")
-    metric_summary = summary(metric)
+    %__MODULE__{id: id, metric: "vm.port.memory.#{id}.total"}
+  end
 
-    %__MODULE__{
-      event: event,
-      metric: metric,
-      metric_summary: metric_summary,
-      atomized_id: atomized_id
-    }
+  defp sanitize(pid_or_port, prefix) do
+    pid_or_port
+    |> inspect()
+    |> String.replace_prefix(prefix, "")
+    |> String.replace_suffix(">", "")
+    |> String.replace(".", "_")
   end
 end

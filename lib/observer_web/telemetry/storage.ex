@@ -9,6 +9,14 @@ defmodule ObserverWeb.Telemetry.Storage do
   @behaviour ObserverWeb.Telemetry.Adapter
 
   @storage_table :observer_web_metrics_table
+
+  # Every node keeps its own metrics in a table with this one fixed name, so another node can
+  # read them over RPC without deriving a name from the node. The tables an :observer keeps
+  # for other nodes are unnamed and found through the storage table instead: a name per node
+  # would be an atom per node, and the VM never frees atoms.
+  @node_metric_table :observer_web_node_metrics
+  @table_key "metric-table"
+
   @mode_key "mode"
   @metric_keys "metric-keys"
   @registry_key "registry-nodes"
@@ -284,7 +292,13 @@ defmodule ObserverWeb.Telemetry.Storage do
 
         fetch_data = fn
           :local, node, minute ->
-            Rpc.call(node, :ets, :lookup, [metric_table, metric_key(key, minute)], :infinity)
+            Rpc.call(
+              node,
+              :ets,
+              :lookup,
+              [@node_metric_table, metric_key(key, minute)],
+              :infinity
+            )
 
           :observer, _node, minute ->
             if ets_table_exists?(metric_table) do
@@ -319,7 +333,7 @@ defmodule ObserverWeb.Telemetry.Storage do
         []
 
       :local ->
-        case Rpc.call(node, :ets, :lookup, [metric_table(node), @metric_keys], :infinity) do
+        case Rpc.call(node, :ets, :lookup, [@node_metric_table, @metric_keys], :infinity) do
           [{_, value}] ->
             value
 
@@ -371,7 +385,18 @@ defmodule ObserverWeb.Telemetry.Storage do
   ### ==========================================================================
   ### Private functions
   ### ==========================================================================
-  defp metric_table(node), do: String.to_atom("#{node}::observer-web-metrics")
+  # The table this node holds for `node`: its own by name, another node's (only an :observer
+  # has those) by the reference recorded when it was created. `nil` when there is none.
+  defp metric_table(node) when node == node(), do: @node_metric_table
+  defp metric_table(node), do: ets_lookup_if_exist(@storage_table, {@table_key, node}, nil)
+
+  defp new_metric_table(node) when node == node() do
+    :ets.new(@node_metric_table, [:set, :protected, :named_table])
+  end
+
+  defp new_metric_table(_other_node) do
+    :ets.new(:observer_web_remote_node_metrics, [:set, :protected])
+  end
 
   defp metric_key(metric, timestamp), do: "#{metric}|#{timestamp}"
 
@@ -450,11 +475,10 @@ defmodule ObserverWeb.Telemetry.Storage do
   end
 
   defp create_update_metric_table(node, current_map) do
-    table = metric_table(node)
-
     # Create Metric table
-    :ets.new(table, [:set, :protected, :named_table])
+    table = new_metric_table(node)
     :ets.insert(table, {@metric_keys, []})
+    :ets.insert(@storage_table, {{@table_key, node}, table})
 
     # Add node the to registry
     ets_append_to_list(@storage_table, @registry_key, node)
