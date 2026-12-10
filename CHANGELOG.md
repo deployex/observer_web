@@ -1,18 +1,22 @@
-# CHANGELOG (v1.0.X)
+# CHANGELOG (v1.1.X)
 
-## 1.0.0 🚀 (2026-11-29)
+## 1.1.0 🚀 (2026-12-10)
 
-### ⚠️ Backwards incompatible changes for 0.2.10
+### ⚠️ Backwards incompatible changes for 1.0.0
  * None
 
 ### Bug fixes
- * [[`PR-108`](https://github.com/deployex/observer_web/pull/108)] Bump phoenix_live_view to 1.2.15 for a security advisory (CVE-2026-126334)
- * [[`PR-110`](https://github.com/deployex/observer_web/pull/110)] Bump phoenix to 1.8.17 for security advisories (CVE-2026-129344, CVE-2026-128361)
+ * None
 
 ### Enhancements
- * Observer Web is now 1.0.0: the dashboard, public custom page API, and JSON API are stable and will follow semantic versioning going forward.
+ * [[`PR-114`](https://github.com/deployex/observer_web/pull/114)] Add Mnesia and network endpoints to the JSON API, along with an OpenAPI 3.1 description
+ * [[`PR-115`](https://github.com/deployex/observer_web/pull/115)] Add a `/logs` endpoint to the JSON API
+ * [[`PR-116`](https://github.com/deployex/observer_web/pull/116)] Add a `/metrics` endpoint to the JSON API
+ * [[`PR-117`](https://github.com/deployex/observer_web/pull/117)] Add a `/crashdump` endpoint to the JSON API
+ * A companion MCP server, `observer-web-mcp`, wraps the JSON API one endpoint per tool, for use from Claude, Claude Code, or any other MCP-capable agent
 
 # 🚀 Previous Releases
+ * [1.0.0 🚀 (2026-11-29)](https://github.com/deployex/observer_web/blob/v1.0.0/CHANGELOG.md)
  * [0.2.10 🚀 (2026-11-13)](https://github.com/deployex/observer_web/blob/v0.2.10/CHANGELOG.md)
  * [0.2.9 🚀 (2026-10-30)](https://github.com/deployex/observer_web/blob/v0.2.9/CHANGELOG.md)
  * [0.2.8 🚀 (2026-07-21)](https://github.com/deployex/observer_web/blob/v0.2.8/CHANGELOG.md)
