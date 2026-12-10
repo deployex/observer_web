@@ -8,7 +8,8 @@ defmodule ObserverWeb.Network do
   Sampling delegates to `:observer_backend.get_port_list` and `:observer_backend.get_socket_list`
   (runtime_tools, already required on every node for `:dbg` tracing): one RPC round trip each
   returns every endpoint's metadata and counters, regardless of the observer_web version on the
-  observed node.
+  observed node. The socket round trip only happens once the port one succeeds, so a node
+  that's down or erroring is hit once, not twice.
 
   Transfer counters (`recv_oct`/`send_oct` from `inet:getstat/1`) are cumulative, so ranking by
   throughput uses the delta between two consecutive samples (`rank_ports/4` with the previous

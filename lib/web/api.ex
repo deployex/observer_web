@@ -17,6 +17,11 @@ defmodule Observer.Web.Api do
   * `GET /processes?sort_by=reductions|memory|message_queue_len&limit=50` - etop-style process
     ranking (`ObserverWeb.Processes`). `reductions` are cumulative since process start.
   * `GET /ets` - every ETS table with size/memory/owner metadata (`ObserverWeb.Ets`).
+  * `GET /mnesia?limit=50` - Mnesia tables with size/memory/owner metadata, ranked by memory
+    (`ObserverWeb.Mnesia`). `running: false` with an empty `tables` list when Mnesia isn't
+    running on the node.
+  * `GET /network?limit=50` - inet ports and NIF sockets, each ranked by transfer volume and
+    independently bounded by `limit` (`ObserverWeb.Network`).
   * `GET /apps` - running applications with description and version (`ObserverWeb.Apps`).
 
   Access control goes through the same `Observer.Web.Resolver` used by the dashboard:
@@ -30,10 +35,12 @@ defmodule Observer.Web.Api do
 
   alias Observer.Web.Resolver
   alias ObserverWeb.Ets
+  alias ObserverWeb.Mnesia
+  alias ObserverWeb.Network
   alias ObserverWeb.Processes
   alias ObserverWeb.SystemInfo
 
-  @endpoints ~w(system processes ets apps)
+  @endpoints ~w(system processes ets mnesia network apps)
 
   @sort_by_values %{
     "reductions" => :reductions,
@@ -137,6 +144,41 @@ defmodule Observer.Web.Api do
     end
   end
 
+  defp render(conn, :mnesia, node) do
+    limit = parse_limit(conn.query_params["limit"])
+
+    case Mnesia.list_tables(node) do
+      {:ok, tables} ->
+        tables = rank_by(tables, & &1.memory, limit)
+        send_json(conn, 200, %{node: to_string(node), running: true, tables: tables})
+
+      {:error, :mnesia_not_running} ->
+        send_json(conn, 200, %{node: to_string(node), running: false, tables: []})
+
+      {:error, reason} ->
+        send_json(conn, 502, %{error: "could not read node", reason: inspect(reason)})
+    end
+  end
+
+  defp render(conn, :network, node) do
+    limit = parse_limit(conn.query_params["limit"])
+
+    case Network.sample(node) do
+      {:ok, %{ports: ports, sockets: sockets}} ->
+        send_json(conn, 200, %{
+          node: to_string(node),
+          ports: ports |> Network.rank_ports(:total, limit) |> Enum.map(&encode_port/1),
+          sockets:
+            sockets
+            |> rank_by(&(&1.read_bytes + &1.write_bytes), limit)
+            |> Enum.map(&encode_socket/1)
+        })
+
+      {:error, reason} ->
+        send_json(conn, 502, %{error: "could not read node", reason: inspect(reason)})
+    end
+  end
+
   defp render(conn, :apps, node) do
     send_json(conn, 200, %{node: to_string(node), applications: ObserverWeb.Apps.list(node)})
   rescue
@@ -153,6 +195,30 @@ defmodule Observer.Web.Api do
       nil -> :error
       node -> {:ok, node}
     end
+  end
+
+  # recv_diff/send_diff are meaningless off a single sample (they'd just equal the cumulative
+  # counters); the raw `inet` keyword list can also hold terms Jason can't encode.
+  defp encode_port(row) do
+    row
+    |> Map.update!(:port, &inspect/1)
+    |> Map.drop([:inet, :recv_diff, :send_diff])
+  end
+
+  # `info` is dropped - it's the raw `:socket.info/1` map, which can hold terms (tuples, refs)
+  # Jason can't encode; every other field is already a plain scalar.
+  defp encode_socket(row) do
+    row
+    |> Map.put(:id, row.id_str)
+    |> Map.drop([:id_str, :info])
+  end
+
+  # Shared by /mnesia and the /network sockets, which have no cross-sample diff to rank by
+  # (unlike ports, where Network.rank_ports/4 handles the previous-sample delta).
+  defp rank_by(items, value_fun, limit) do
+    items
+    |> Enum.sort_by(value_fun, :desc)
+    |> Enum.take(limit)
   end
 
   defp known_nodes, do: [Node.self() | Node.list()]
