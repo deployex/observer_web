@@ -1,6 +1,6 @@
-# CHANGELOG (v1.1.X)
+# CHANGELOG (v1.2.X)
 
-## 1.1.1 🚀 (2026-12-10)
+## 1.2.0 🚀 (2026-12-10)
 
 ### ⚠️ Backwards incompatible changes for 1.1.0
  * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] `:read_only` access no longer shows a process's state, dictionary or LiveView assigns, nor the internal state, dictionary, messages and stack of a dumped process, and no longer allows uploading a crash dump. Resolvers that return a keyword list must add `inspect_state: true` and `upload_crashdump: true` to keep them; `:all` is unchanged
