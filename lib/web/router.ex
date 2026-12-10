@@ -272,6 +272,8 @@ defmodule Observer.Web.Router do
 
         get "/processes", Observer.Web.Api, [action: :processes, resolver: resolver], as: false
 
+        get "/process", Observer.Web.Api, [action: :process, resolver: resolver], as: false
+
         get "/ets", Observer.Web.Api, [action: :ets, resolver: resolver], as: false
 
         get "/mnesia", Observer.Web.Api, [action: :mnesia, resolver: resolver], as: false
@@ -288,6 +290,8 @@ defmodule Observer.Web.Router do
           as: false
 
         get "/apps", Observer.Web.Api, [action: :apps, resolver: resolver], as: false
+
+        get "/apps/tree", Observer.Web.Api, [action: :apps_tree, resolver: resolver], as: false
 
         get "/crashdump", Observer.Web.Api, [action: :crashdump, resolver: resolver], as: false
       end

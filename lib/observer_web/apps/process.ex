@@ -12,7 +12,7 @@ defmodule ObserverWeb.Apps.Process do
 
   @default_get_state_timeout 100
 
-  @type t :: %{
+  @type t :: %__MODULE__{
           pid: pid(),
           registered_name: atom() | nil,
           label: String.t() | nil,

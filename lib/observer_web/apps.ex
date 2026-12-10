@@ -77,6 +77,26 @@ defmodule ObserverWeb.Apps do
     })
   end
 
+  @doc """
+  What a node of the tree built by `info/2` is: `:application`, `:supervisor`, `:process`,
+  `:port` or `:reference`.
+  """
+  @spec kind(t()) :: :application | :supervisor | :process | :port | :reference
+  def kind(%__MODULE__{symbol: @app_process_symbol}), do: :application
+  def kind(%__MODULE__{symbol: @supervisor_symbol}), do: :supervisor
+  def kind(%__MODULE__{symbol: @port_symbol}), do: :port
+  def kind(%__MODULE__{symbol: @reference_symbol}), do: :reference
+  def kind(%__MODULE__{}), do: :process
+
+  @doc """
+  How a node of the tree built by `info/2` relates to its parent: `:link` (which includes a
+  supervisor's children), `:monitor` (the parent monitors it) or `:monitored_by`.
+  """
+  @spec relation(t()) :: :link | :monitor | :monitored_by
+  def relation(%__MODULE__{lineStyle: %{color: @monitor_line_color}}), do: :monitor
+  def relation(%__MODULE__{lineStyle: %{color: @monitored_by_line_color}}), do: :monitored_by
+  def relation(%__MODULE__{}), do: :link
+
   ### ==========================================================================
   ### Private functions
   ### ==========================================================================

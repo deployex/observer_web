@@ -13,17 +13,29 @@ defmodule Observer.Web.Api do
   value must match a node currently visible in the cluster, anything else is a `404`. `/metrics`,
   `/metrics/data` and `/crashdump` are the exceptions - see below.
 
-  * `GET /` - available endpoints and visible nodes.
+  * `GET /` - available endpoints, visible nodes and the Observer Web `version`, so a client
+    can tell which of the endpoints below this mount supports.
   * `GET /system` - runtime info, VM limits, allocator utilization (`ObserverWeb.SystemInfo`).
   * `GET /processes?sort_by=reductions|memory|message_queue_len&limit=50` - etop-style process
     ranking (`ObserverWeb.Processes`). `reductions` are cumulative since process start.
-  * `GET /ets` - every ETS table with size/memory/owner metadata (`ObserverWeb.Ets`).
+  * `GET /process?pid=<pid>` - one process in detail (`ObserverWeb.Apps.Process`): names,
+    status and class, message queue length, memory breakdown and its relations (links,
+    monitors, ancestors). `pid` is a value from `GET /processes` or `GET /apps/tree`
+    (`#PID<0.123.0>`, `<0.123.0>` and `0.123.0` are all accepted) and already identifies its
+    node, so there is no `node` parameter. The process's state, dictionary and messages are
+    never read or returned. `400` if `pid` is missing or malformed, `404` if its node isn't
+    visible or the process is gone.
+  * `GET /ets?sort_by=memory|size&limit=50` - ETS tables with size/memory/owner metadata
+    (`ObserverWeb.Ets`). Without `sort_by` and `limit` every table is returned in the node's
+    own order; with either, tables are ranked (by memory unless `sort_by=size`) and bounded.
+    `total` is always the number of tables on the node.
   * `GET /mnesia?limit=50` - Mnesia tables with size/memory/owner metadata, ranked by memory
     (`ObserverWeb.Mnesia`). `running: false` with an empty `tables` list when Mnesia isn't
     running on the node.
   * `GET /network?limit=50` - inet ports and NIF sockets, each ranked by transfer volume and
     independently bounded by `limit` (`ObserverWeb.Network`).
-  * `GET /logs` - the node's file-backed `:logger` handlers (`ObserverWeb.Logs`).
+  * `GET /logs` - the node's file-backed `:logger` handlers (`ObserverWeb.Logs`). An empty
+    list comes with a `hint`: the node logs somewhere, just not to a file.
   * `GET /logs/tail?file=<path>&max_bytes=65536` - the last chunk of one of those files.
     `file` must exactly match a path from `/logs`; `400` if it's missing, `404` if it doesn't
     match a handler.
@@ -39,12 +51,25 @@ defmodule Observer.Web.Api do
     a node that may no longer be reachable; unlike every RPC-backed endpoint above, a failed one
     is indistinguishable from "no data recorded for that minute" (an `ObserverWeb.Telemetry`
     limitation, not one specific to this API) - so a node going down mid-window shows up as
-    missing points, not a `502`.
+    missing points, not a `502`. An empty `points` list while no `:data_retention_period` is
+    configured comes with a `hint` saying so, since history is only kept when it is.
   * `GET /apps` - running applications with description and version (`ObserverWeb.Apps`).
+  * `GET /apps/tree?app=<name>&depth=3&limit=50` - one application's process tree
+    (`ObserverWeb.Apps.info/2`): the application master, its supervisors and workers, plus the
+    ports and processes each worker links to or monitors. Every node has `id`, `name`, `kind`
+    (`application`, `supervisor`, `process`, `port`, `reference`), `relation` to its parent
+    (`link`, `monitor`, `monitored_by`), `children_count` and `children`. `depth` (default 3,
+    capped at 20) is how many levels below the root are expanded and `limit` how many
+    children are listed per node; `children_count` is always the real number, so a node with
+    fewer `children` than `children_count` was cut by one of the two. `app` must be a name
+    from `GET /apps`: `400` if it's missing, `404` if it isn't running on the node.
   * `GET /crashdump` - `erl_crash.dump` files found in the host-allowlisted `:crashdump_dirs`
     (`ObserverWeb.Crashdump`), newest first. Takes no `node` parameter - dumps are only ever
     read from the dashboard's own host, never fetched from a remote node. `configured: false`
-    with an empty `dumps` list when no directory is configured.
+    with an empty `dumps` list and a `hint` when no directory is configured.
+
+  A `hint` is only ever present on an empty result whose cause is configuration rather than
+  the system being quiet. It is prose for whoever reads the response, not a stable identifier.
 
   Access control goes through the same `Observer.Web.Resolver` used by the dashboard:
   `{:forbidden, _}` access renders a `403`. Since every endpoint is read-only, both `:all` and
@@ -56,6 +81,7 @@ defmodule Observer.Web.Api do
   import Plug.Conn
 
   alias Observer.Web.Resolver
+  alias ObserverWeb.Apps
   alias ObserverWeb.Crashdump
   alias ObserverWeb.Ets
   alias ObserverWeb.Logs
@@ -65,7 +91,7 @@ defmodule Observer.Web.Api do
   alias ObserverWeb.SystemInfo
   alias ObserverWeb.Telemetry
 
-  @endpoints ~w(system processes ets mnesia network logs metrics apps crashdump)
+  @endpoints ~w(system processes process ets mnesia network logs metrics apps crashdump)
 
   @sort_by_values %{
     "reductions" => :reductions,
@@ -80,6 +106,28 @@ defmodule Observer.Web.Api do
   @max_metrics_from 10_080
 
   @order_values %{"asc" => :asc, "desc" => :desc}
+
+  @ets_sort_by_values %{"memory" => :memory, "size" => :size}
+
+  @default_tree_depth 3
+  @max_tree_depth 20
+
+  # One :sys.get_status/2 into the process to classify it; kept short since a busy process
+  # only costs the class name, not the response.
+  @process_info_timeout 100
+
+  @no_log_handlers_hint "This node has no file-backed :logger handler, so there is nothing to tail. " <>
+                          "It may still log to the console or to a collector; see the " <>
+                          "\"Logs\" section of the installation guide to add a file handler."
+
+  @no_crashdump_dirs_hint "No crash dump directory is configured. Set " <>
+                            "`config :observer_web, crashdump_dirs: [...]` on the node the API " <>
+                            "is mounted on to list the dumps found there."
+
+  @no_retention_hint "No points were recorded for this window and `data_retention_period` is " <>
+                       "not configured, so metric history is not kept. Set " <>
+                       "`config :observer_web, data_retention_period: :timer.minutes(30)` " <>
+                       "(or longer) to make past points available."
 
   # Telemetry.get_keys_by_node/1 is an RPC with an :infinity timeout in :local mode (see
   # ObserverWeb.Telemetry.Storage) - bounding it here, per node, keeps one stuck node from
@@ -106,10 +154,14 @@ defmodule Observer.Web.Api do
 
   defp dispatch(conn, :index) do
     send_json(conn, 200, %{
+      version: version(),
       endpoints: @endpoints,
       nodes: Enum.map(known_nodes(), &to_string/1)
     })
   end
+
+  # The pid already says which node it lives on, so this skips resolve_node/1 as well.
+  defp dispatch(conn, :process), do: render_process(conn)
 
   # Unlike every other action, these two resolve against Telemetry's own tracked services
   # rather than the distributed-node list, so they skip the generic resolve_node/1 path.
@@ -174,14 +226,18 @@ defmodule Observer.Web.Api do
   defp render(conn, :ets, node) do
     case Ets.list_tables(node) do
       {:ok, tables} ->
+        total = length(tables)
+
         tables =
-          Enum.map(tables, fn table ->
+          tables
+          |> rank_ets(conn.query_params["sort_by"], conn.query_params["limit"])
+          |> Enum.map(fn table ->
             table
             |> Map.update!(:handle, &inspect/1)
             |> Map.update!(:owner, &inspect/1)
           end)
 
-        send_json(conn, 200, %{node: to_string(node), tables: tables})
+        send_json(conn, 200, %{node: to_string(node), total: total, tables: tables})
 
       {:error, reason} ->
         send_json(conn, 502, %{error: "could not read node", reason: inspect(reason)})
@@ -226,7 +282,8 @@ defmodule Observer.Web.Api do
   defp render(conn, :logs, node) do
     case Logs.list_handlers(node) do
       {:ok, handlers} ->
-        send_json(conn, 200, %{node: to_string(node), handlers: handlers})
+        payload = %{node: to_string(node), handlers: handlers}
+        send_json(conn, 200, put_hint(payload, handlers == [], @no_log_handlers_hint))
 
       {:error, reason} ->
         send_json(conn, 502, %{error: "could not read node", reason: inspect(reason)})
@@ -256,16 +313,132 @@ defmodule Observer.Web.Api do
   end
 
   defp render(conn, :apps, node) do
-    send_json(conn, 200, %{node: to_string(node), applications: ObserverWeb.Apps.list(node)})
+    send_json(conn, 200, %{node: to_string(node), applications: Apps.list(node)})
   rescue
     # Apps.list is not error-shaped: a node vanishing mid-request surfaces as a raise.
     error -> send_json(conn, 502, %{error: "could not read node", reason: inspect(error)})
   end
 
+  defp render(conn, :apps_tree, node) do
+    case conn.query_params["app"] do
+      app_param when is_binary(app_param) -> render_apps_tree(conn, node, app_param)
+      _missing -> send_json(conn, 400, %{error: "missing app"})
+    end
+  rescue
+    # Neither Apps.list nor Apps.info is error-shaped, same as :apps above - and the tree is
+    # walked while its processes keep starting and stopping.
+    error -> send_json(conn, 502, %{error: "could not read node", reason: inspect(error)})
+  end
+
+  # The app query value only becomes an atom if it matches an application running on the
+  # node - a crafted value never allocates one.
+  defp render_apps_tree(conn, node, app_param) do
+    running = node |> Apps.list() |> Enum.map(& &1.name)
+
+    case find_by_string(running, app_param) do
+      {:ok, app} ->
+        depth =
+          parse_bounded_integer(conn.query_params["depth"], @default_tree_depth, @max_tree_depth)
+
+        limit = parse_limit(conn.query_params["limit"])
+
+        send_json(conn, 200, %{
+          node: to_string(node),
+          app: to_string(app),
+          depth: depth,
+          limit: limit,
+          tree: node |> Apps.info(app) |> encode_tree(depth, limit)
+        })
+
+      :error ->
+        send_json(conn, 404, %{error: "unknown app"})
+    end
+  end
+
+  defp encode_tree(%Apps{} = item, depth, limit) do
+    children = if depth > 0, do: Enum.take(item.children, limit), else: []
+
+    %{
+      id: encode_tree_id(item.id),
+      name: item.name,
+      kind: Apps.kind(item),
+      relation: Apps.relation(item),
+      children_count: length(item.children),
+      children: Enum.map(children, &encode_tree(&1, depth - 1, limit))
+    }
+  end
+
+  defp encode_tree_id(nil), do: nil
+  defp encode_tree_id(id), do: inspect(id)
+
+  defp render_process(conn) do
+    with {:ok, pid} <- parse_pid(conn.query_params["pid"]),
+         {:ok, node} <- find_node(node(pid)),
+         %Apps.Process{} = info <-
+           Apps.Process.info(pid, @process_info_timeout, inspect_state?: false) do
+      send_json(conn, 200, encode_process(info, node))
+    else
+      {:error, reason} -> send_json(conn, 400, %{error: reason})
+      :unknown_node -> send_json(conn, 404, %{error: "unknown node"})
+      :undefined -> send_json(conn, 404, %{error: "unknown process"})
+    end
+  rescue
+    # Apps.Process.info is not error-shaped: a node vanishing mid-request surfaces as a raise.
+    error -> send_json(conn, 502, %{error: "could not read node", reason: inspect(error)})
+  end
+
+  # Only a string shaped like a pid reaches list_to_pid/1, which still raises for one that
+  # names a node this VM has never been connected to.
+  defp parse_pid(value) when is_binary(value) do
+    case Regex.run(~r/\A(?:#PID)?<?(\d+\.\d+\.\d+)>?\z/, value) do
+      [_all, numbers] -> {:ok, :erlang.list_to_pid(~c"<" ++ String.to_charlist(numbers) ++ ~c">")}
+      nil -> {:error, "invalid pid"}
+    end
+  rescue
+    ArgumentError -> {:error, "invalid pid"}
+  end
+
+  defp parse_pid(_missing), do: {:error, "missing pid"}
+
+  defp find_node(node) do
+    if node in known_nodes(), do: {:ok, node}, else: :unknown_node
+  end
+
+  # `state`, `dictionary` and `phx_lv_socket` are nil here (inspect_state?: false) and are
+  # left out rather than sent as nulls: this endpoint has no way to return them.
+  defp encode_process(%Apps.Process{} = info, node) do
+    %{
+      node: to_string(node),
+      pid: inspect(info.pid),
+      registered_name: encode_registered_name(info.registered_name),
+      label: info.label,
+      status: info.meta.status,
+      class: info.meta.class,
+      initial_call: info.meta.init,
+      current_function: info.meta.current,
+      priority: info.priority,
+      trap_exit: info.trap_exit,
+      message_queue_len: info.message_queue_len,
+      memory: info.memory,
+      relations: Map.new(info.relations, fn {key, value} -> {key, encode_relation(value)} end)
+    }
+  end
+
+  # An unregistered process reports [] as its registered name.
+  defp encode_registered_name(name) when is_atom(name) and not is_nil(name), do: inspect(name)
+  defp encode_registered_name(_unregistered), do: nil
+
+  defp encode_relation(values) when is_list(values), do: Enum.map(values, &inspect/1)
+  defp encode_relation(nil), do: nil
+  defp encode_relation(value), do: inspect(value)
+
   defp render_crashdump(conn) do
     case Crashdump.list_dumps() do
-      {:ok, dumps} -> send_json(conn, 200, %{configured: true, dumps: dumps})
-      {:error, :not_configured} -> send_json(conn, 200, %{configured: false, dumps: []})
+      {:ok, dumps} ->
+        send_json(conn, 200, %{configured: true, dumps: dumps})
+
+      {:error, :not_configured} ->
+        send_json(conn, 200, %{configured: false, dumps: [], hint: @no_crashdump_dirs_hint})
     end
   end
 
@@ -324,13 +497,19 @@ defmodule Observer.Web.Api do
           |> Telemetry.list_data_by_node_key(key, from: from, order: order)
           |> Enum.map(&encode_metric_point/1)
 
-        send_json(conn, 200, %{
+        payload = %{
           node: to_string(node),
           key: key,
           from: from,
           order: to_string(order),
           points: points
-        })
+        }
+
+        send_json(
+          conn,
+          200,
+          put_hint(payload, points == [] and not retention?(), @no_retention_hint)
+        )
 
       :error ->
         send_json(conn, 404, %{error: "unknown node"})
@@ -384,6 +563,25 @@ defmodule Observer.Web.Api do
     |> Enum.sort_by(value_fun, :desc)
     |> Enum.take(limit)
   end
+
+  # Without either parameter every table comes back in the node's own order, as it always
+  # has; asking for a sort or a limit ranks them (by memory unless told otherwise).
+  defp rank_ets(tables, nil, nil), do: tables
+
+  defp rank_ets(tables, sort_by, limit) do
+    key = Map.get(@ets_sort_by_values, sort_by, :memory)
+
+    rank_by(tables, &(Map.get(&1, key) || 0), parse_limit(limit))
+  end
+
+  defp put_hint(payload, true, hint), do: Map.put(payload, :hint, hint)
+  defp put_hint(payload, false, _hint), do: payload
+
+  defp retention? do
+    Application.get_env(:observer_web, :data_retention_period) not in [nil, 0]
+  end
+
+  defp version, do: :observer_web |> Application.spec(:vsn) |> to_string()
 
   defp known_nodes, do: [Node.self() | Node.list()]
 
