@@ -242,7 +242,7 @@ defmodule Observer.Web.Crashdump.Page do
 
           <div class="p-2">
             <p
-              :if={not @can_inspect_state?}
+              :if={not @can_inspect_state}
               id="crashdump-state-hidden"
               class="m-2 text-xs text-muted"
             >
@@ -287,12 +287,12 @@ defmodule Observer.Web.Crashdump.Page do
 
   defp assign_defaults(socket) do
     available? = Crashdump.available?()
-    access = socket.assigns[:access]
+    access = socket.assigns.access
 
     socket
     |> assign(:available?, available?)
     |> assign(:can_upload?, available? and Resolver.can?(:upload_crashdump, access))
-    |> assign(:can_inspect_state?, Resolver.can?(:inspect_state, access))
+    |> assign(:can_inspect_state, Resolver.can?(:inspect_state, access))
     |> assign(:dumps, Crashdump.list_dumps())
     |> assign(:load_status, :idle)
     |> assign(:load_error, nil)
@@ -408,7 +408,7 @@ defmodule Observer.Web.Crashdump.Page do
           {:ok, details} ->
             {:noreply,
              socket
-             |> assign(:details, visible_details(details, socket.assigns.can_inspect_state?))
+             |> assign(:details, visible_details(details, socket.assigns.can_inspect_state))
              |> assign(:details_panel_collapsed, false)
              |> assign(:details_panel_expanded, false)}
 
