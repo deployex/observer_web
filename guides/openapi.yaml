@@ -47,6 +47,8 @@ tags:
     description: inet ports and NIF sockets
   - name: logs
     description: File-backed logger handlers and bounded file tails
+  - name: metrics
+    description: Telemetry's tracked services and their metric time series
   - name: apps
     description: Running OTP applications
 
@@ -251,6 +253,35 @@ components:
         truncated?:
           type: boolean
           description: Whether `content` is less than the whole file.
+    MetricService:
+      type: object
+      properties:
+        service:
+          type: string
+          description: Pass as `node` to `GET /metrics/data`.
+          example: "myapp@127.0.0.1"
+        keys:
+          type: array
+          description: Pass one as `key` to `GET /metrics/data`.
+          items:
+            type: string
+          example: ["vm.memory.total", "vm.scheduler.utilization"]
+    MetricPoint:
+      type: object
+      properties:
+        timestamp:
+          type: integer
+          description: Unix timestamp, in seconds.
+        value:
+          type: number
+          nullable: true
+        unit:
+          type: string
+          nullable: true
+        tags:
+          type: object
+        measurements:
+          type: object
 
 paths:
   /:
@@ -270,7 +301,7 @@ paths:
                     type: array
                     items:
                       type: string
-                    example: [system, processes, ets, mnesia, network, logs, apps]
+                    example: [system, processes, ets, mnesia, network, logs, metrics, apps]
                   nodes:
                     type: array
                     items:
@@ -551,6 +582,120 @@ paths:
                   error:
                     type: string
                     enum: [unknown node, unknown file]
+        "502":
+          $ref: "#/components/responses/NodeUnreachable"
+
+  /metrics:
+    get:
+      tags: [metrics]
+      summary: Active services Telemetry is tracking and their metric keys
+      description: >
+        Unlike every other endpoint here, this one takes no `node` parameter - it lists across
+        every service Telemetry knows about in one call. Under `broadcast` mode `services` is
+        always `[]`: there's no queryable history, since data only flows live over PubSub,
+        which this HTTP API has no way to serve.
+      operationId: getMetrics
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mode:
+                    type: string
+                    nullable: true
+                    enum: [local, observer, broadcast, null]
+                  services:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MetricService"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "502":
+          $ref: "#/components/responses/NodeUnreachable"
+
+  /metrics/data:
+    get:
+      tags: [metrics]
+      summary: A time series for one service's metric key
+      description: >
+        `node` and `key` both come from `GET /metrics` - `node` is a `service` value from
+        there, not a value validated against the cluster's distributed nodes the way every
+        other endpoint's `node` parameter is.
+      operationId: getMetricsData
+      parameters:
+        - name: node
+          in: query
+          required: true
+          description: A `service` value from `GET /metrics`.
+          schema:
+            type: string
+        - name: key
+          in: query
+          required: true
+          description: A key from that service's `keys` list in `GET /metrics`.
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          description: Minutes of history. Falls back to 15 on an invalid or absent value; capped at 10080 (a week).
+          schema:
+            type: integer
+            default: 15
+            maximum: 10080
+        - name: order
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  node:
+                    type: string
+                  key:
+                    type: string
+                  from:
+                    type: integer
+                  order:
+                    type: string
+                  points:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MetricPoint"
+        "400":
+          description: Either `node` or `key` is missing.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum: [missing node, missing key]
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: >
+            `node` didn't match a currently active service from `GET /metrics`.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: unknown node
         "502":
           $ref: "#/components/responses/NodeUnreachable"
 

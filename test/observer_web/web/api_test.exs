@@ -24,6 +24,7 @@ defmodule Observer.Web.ApiTest do
     assert "mnesia" in endpoints
     assert "network" in endpoints
     assert "logs" in endpoints
+    assert "metrics" in endpoints
     assert to_string(Node.self()) in nodes
   end
 
@@ -236,6 +237,114 @@ defmodule Observer.Web.ApiTest do
 
     assert %{"tail" => %{"content" => content}} = json_response(conn, 200)
     assert content =~ "line two"
+  end
+
+  test "GET /metrics lists active services and their metric keys", %{conn: conn} do
+    stub(ObserverWeb.TelemetryMock, :get_keys_by_node, fn node ->
+      if node == Node.self(), do: ["vm.memory.total"], else: []
+    end)
+
+    conn = get(conn, "/observer-api/metrics")
+
+    assert %{"mode" => "local", "services" => services} = json_response(conn, 200)
+
+    assert %{"service" => service, "keys" => ["vm.memory.total"]} =
+             Enum.find(services, &(&1["service"] == to_string(Node.self())))
+
+    assert service == to_string(Node.self())
+  end
+
+  test "GET /metrics/data returns a time series for a known service and key", %{conn: conn} do
+    stub(ObserverWeb.TelemetryMock, :list_data_by_node_key, fn node, key, opts ->
+      assert node == Node.self()
+      assert key == "vm.memory.total"
+      assert opts[:from] == 15
+      assert opts[:order] == :asc
+
+      [%ObserverWeb.Telemetry.Data{timestamp: 1_700_000_000, value: 42, unit: "byte"}]
+    end)
+
+    conn =
+      get(conn, "/observer-api/metrics/data?node=#{Node.self()}&key=vm.memory.total")
+
+    assert %{
+             "node" => node,
+             "key" => "vm.memory.total",
+             "from" => 15,
+             "order" => "asc",
+             "points" => [point]
+           } = json_response(conn, 200)
+
+    assert node == to_string(Node.self())
+    assert %{"timestamp" => 1_700_000_000, "value" => 42, "unit" => "byte"} = point
+  end
+
+  test "GET /metrics/data honors from and order query params", %{conn: conn} do
+    stub(ObserverWeb.TelemetryMock, :list_data_by_node_key, fn _node, _key, opts ->
+      assert opts[:from] == 60
+      assert opts[:order] == :desc
+
+      []
+    end)
+
+    conn =
+      get(
+        conn,
+        "/observer-api/metrics/data?node=#{Node.self()}&key=vm.memory.total&from=60&order=desc"
+      )
+
+    assert %{"from" => 60, "order" => "desc", "points" => []} = json_response(conn, 200)
+  end
+
+  test "GET /metrics/data caps an excessive from value", %{conn: conn} do
+    stub(ObserverWeb.TelemetryMock, :list_data_by_node_key, fn _node, _key, opts ->
+      assert opts[:from] == 10_080
+      []
+    end)
+
+    conn =
+      get(
+        conn,
+        "/observer-api/metrics/data?node=#{Node.self()}&key=vm.memory.total&from=999999"
+      )
+
+    assert %{"from" => 10_080} = json_response(conn, 200)
+  end
+
+  test "GET /metrics/data without node returns a 400", %{conn: conn} do
+    conn = get(conn, "/observer-api/metrics/data?key=vm.memory.total")
+
+    assert %{"error" => "missing node"} = json_response(conn, 400)
+  end
+
+  test "GET /metrics/data without key returns a 400", %{conn: conn} do
+    conn = get(conn, "/observer-api/metrics/data?node=#{Node.self()}")
+
+    assert %{"error" => "missing key"} = json_response(conn, 400)
+  end
+
+  test "GET /metrics/data rejects a node that isn't a currently active service", %{conn: conn} do
+    conn = get(conn, "/observer-api/metrics/data?node=unknown@nohost&key=vm.memory.total")
+
+    assert %{"error" => "unknown node"} = json_response(conn, 404)
+  end
+
+  test "GET /metrics reports a crashing adapter with a 502", %{conn: conn} do
+    stub(ObserverWeb.TelemetryMock, :get_keys_by_node, fn _node -> raise "boom" end)
+
+    conn = get(conn, "/observer-api/metrics")
+
+    assert %{"error" => "could not read node"} = json_response(conn, 502)
+  end
+
+  test "GET /metrics/data reports a crashing adapter with a 502", %{conn: conn} do
+    stub(ObserverWeb.TelemetryMock, :list_data_by_node_key, fn _node, _key, _opts ->
+      raise "boom"
+    end)
+
+    conn = get(conn, "/observer-api/metrics/data?node=#{Node.self()}&key=vm.memory.total")
+
+    assert %{"error" => "could not read node"} = json_response(conn, 502)
   end
 
   test "GET /apps lists running applications", %{conn: conn} do

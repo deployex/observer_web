@@ -386,6 +386,8 @@ Available endpoints (all accept an optional `?node=` parameter):
 - `GET /observer/api/network?limit=50` - inet ports and NIF sockets, each ranked by transfer volume
 - `GET /observer/api/logs` - the node's file-backed `:logger` handlers
 - `GET /observer/api/logs/tail?file=<path>&max_bytes=65536` - the last chunk of one of those files
+- `GET /observer/api/metrics` - active services Telemetry is tracking and their metric keys
+- `GET /observer/api/metrics/data?node=<service>&key=<metric_key>&from=15&order=asc` - that service's time series for one metric key
 - `GET /observer/api/apps` - running applications
 
 See `Observer.Web.Api` for details, or `guides/openapi.yaml` for the full OpenAPI description.
