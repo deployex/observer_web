@@ -5,6 +5,7 @@ defmodule Observer.Web.Metrics.PhxLvSocketTest do
   import Mox
 
   alias Observer.Web.Mocks.TelemetryStubber
+  alias ObserverWeb.Telemetry.Producer.PhxLvSocket
   alias ObserverWeb.TelemetryFixtures
 
   setup [
@@ -170,5 +171,15 @@ defmodule Observer.Web.Metrics.PhxLvSocketTest do
 
     html = render(liveview)
     assert html =~ "2025-01-27 12:52:59.789Z"
+  end
+
+  test "a mounted LiveView is reported as connected without reading its state", %{conn: conn} do
+    TelemetryStubber.defaults()
+    |> stub(:subscribe_for_new_keys, fn -> :ok end)
+    |> stub(:get_keys_by_node, fn _node -> [] end)
+
+    {:ok, liveview, _html} = live(conn, "/observer/metrics")
+
+    assert PhxLvSocket.connected?(liveview.pid)
   end
 end

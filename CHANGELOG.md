@@ -1,21 +1,18 @@
 # CHANGELOG (v1.1.X)
 
-## 1.1.0 🚀 (2026-12-10)
+## 1.1.1 🚀 (2026-12-10)
 
-### ⚠️ Backwards incompatible changes for 1.0.0
+### ⚠️ Backwards incompatible changes for 1.1.0
  * None
 
 ### Bug fixes
  * None
 
 ### Enhancements
- * [[`PR-114`](https://github.com/deployex/observer_web/pull/114)] Add Mnesia and network endpoints to the JSON API, along with an OpenAPI 3.1 description
- * [[`PR-115`](https://github.com/deployex/observer_web/pull/115)] Add a `/logs` endpoint to the JSON API
- * [[`PR-116`](https://github.com/deployex/observer_web/pull/116)] Add a `/metrics` endpoint to the JSON API
- * [[`PR-117`](https://github.com/deployex/observer_web/pull/117)] Add a `/crashdump` endpoint to the JSON API
- * A companion MCP server, `observer-web-mcp`, wraps the JSON API one endpoint per tool, for use from Claude, Claude Code, or any other MCP-capable agent
+ * [[`PR-119`](https://github.com/deployex/observer_web/pull/119)] Count connected Phoenix LiveView sockets from each channel's process dictionary instead of fetching its whole state with `:sys.get_state/2` on every poll
 
 # 🚀 Previous Releases
+ * [1.1.0 🚀 (2026-12-10)](https://github.com/deployex/observer_web/blob/v1.1.0/CHANGELOG.md)
  * [1.0.0 🚀 (2026-11-29)](https://github.com/deployex/observer_web/blob/v1.0.0/CHANGELOG.md)
  * [0.2.10 🚀 (2026-11-13)](https://github.com/deployex/observer_web/blob/v0.2.10/CHANGELOG.md)
  * [0.2.9 🚀 (2026-10-30)](https://github.com/deployex/observer_web/blob/v0.2.9/CHANGELOG.md)

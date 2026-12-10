@@ -7,8 +7,6 @@ defmodule ObserverWeb.Telemetry.Producer.PhxLvSocket do
 
   alias ObserverWeb.Telemetry.Consumer
 
-  @default_lv_get_state_timeout 300
-
   @type t :: %__MODULE__{
           module: atom(),
           event: list()
@@ -94,19 +92,23 @@ defmodule ObserverWeb.Telemetry.Producer.PhxLvSocket do
     %__MODULE__{module: endpoint, event: event}
   end
 
-  defp sockets_connected(sockets) do
-    sockets
-    |> Enum.reduce(0, fn socket, acc ->
-      case ObserverWeb.Apps.Process.state(socket, @default_lv_get_state_timeout) do
-        {:ok, %{socket: %Phoenix.LiveView.Socket{transport_pid: transport_pid}}}
-        when is_pid(transport_pid) ->
-          acc + 1
+  defp sockets_connected(sockets), do: Enum.count(sockets, &connected?/1)
 
-        _ ->
-          acc
-      end
-    end)
+  @doc false
+  # A LiveView channel process replaces its `$initial_call` dictionary entry with
+  # `{view, :mount, 3}` once the join is verified and the view is about to mount (every
+  # LiveView 1.x release does this). Reading that single key tells a joined socket from one
+  # still waiting for its join without `:sys.get_state/2`, which would copy the whole socket
+  # state (assigns included) into the poller on every tick and wait on every busy LiveView.
+  @spec connected?(pid()) :: boolean()
+  def connected?(pid) when is_pid(pid) do
+    match?(
+      {_key, {_view, :mount, 3}},
+      :erlang.process_info(pid, {:dictionary, :"$initial_call"})
+    )
   end
+
+  def connected?(_restarting_or_undefined), do: false
 
   defp fetch_sockets(supervisors) do
     supervisors
