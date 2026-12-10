@@ -278,6 +278,10 @@ defmodule Observer.Web.Router do
 
         get "/network", Observer.Web.Api, [action: :network, resolver: resolver], as: false
 
+        get "/logs", Observer.Web.Api, [action: :logs, resolver: resolver], as: false
+
+        get "/logs/tail", Observer.Web.Api, [action: :logs_tail, resolver: resolver], as: false
+
         get "/apps", Observer.Web.Api, [action: :apps, resolver: resolver], as: false
       end
     end
