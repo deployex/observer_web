@@ -119,7 +119,9 @@ defmodule Observer.Web.Resolver do
   * `:close_port`
   * `:send_message`
   * `:garbage_collect_process`
-  * `:start_trace`
+  * `:start_trace` - start a tracing or profiling session on the dashboard, or a trace
+    through the JSON API's `POST /trace`. A trace that shows call arguments is the data a
+    process holds, so the API's `display` tool needs `:inspect_state` as well.
   * `:inspect_state` - read what a process holds: its state, its process dictionary and a
     LiveView's assigns on the Applications page, and the internal state, dictionary, messages
     and stack of a dumped process on the Crashdump page. Without it the state is never

@@ -294,6 +294,13 @@ defmodule Observer.Web.Router do
         get "/apps/tree", Observer.Web.Api, [action: :apps_tree, resolver: resolver], as: false
 
         get "/crashdump", Observer.Web.Api, [action: :crashdump, resolver: resolver], as: false
+
+        get "/trace", Observer.Web.Api, [action: :trace_status, resolver: resolver], as: false
+
+        get "/trace/functions", Observer.Web.Api, [action: :trace_functions, resolver: resolver],
+          as: false
+
+        post "/trace", Observer.Web.Api, [action: :trace_run, resolver: resolver], as: false
       end
     end
   end
