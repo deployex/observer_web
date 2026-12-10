@@ -15,7 +15,7 @@ You can use the `observer_web.install` task without the `igniter.install` escrip
 First, add `observer_web` and `igniter` to your deps in `mix.exs`:
 
 ```elixir
-{:observer_web, "~> 1.1.0"},
+{:observer_web, "~> 1.2.0"},
 {:igniter, "~> 0.5", only: [:dev]},
 ```
 
@@ -49,7 +49,7 @@ Before installing Observer Web, ensure you have:
 Add `observer_web` as a dependency for your application. Open `mix.exs` and add the following line:
 
 ```elixir
-{:observer_web, "~> 1.1.0"}
+{:observer_web, "~> 1.2.0"}
 ```
 
 Now fetch your dependencies:
