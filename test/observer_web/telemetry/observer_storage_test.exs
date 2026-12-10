@@ -299,6 +299,45 @@ defmodule ObserverWeb.Telemetry.ObserverStorageTest do
     assert [] = Storage.list_data_by_node_key(node |> to_string(), key_name, order: :asc)
   end
 
+  test "a node joining creates no atom and its table has no name" do
+    # The node names are atoms as soon as they are written here, before the count is taken -
+    # what must not appear is a second atom per node for its table.
+    nodes = for index <- 1..20, do: :"joining_#{index}@nohost"
+
+    # One node first, so anything the code path itself loads is already counted.
+    send(Storage, {:nodeup, :warm_up@nohost})
+    _ = :sys.get_state(Storage)
+
+    atoms_before = :erlang.system_info(:atom_count)
+
+    for node <- nodes, do: send(Storage, {:nodeup, node})
+    %{node_metric_tables: tables} = :sys.get_state(Storage)
+
+    assert :erlang.system_info(:atom_count) == atoms_before
+
+    for node <- nodes do
+      assert is_reference(tables[node])
+      assert :ets.info(tables[node], :named_table) == false
+      assert node in Storage.list_active_nodes()
+      assert Storage.get_keys_by_node(node) == []
+    end
+
+    # This node's own table keeps one fixed name, so other nodes can read it over RPC.
+    assert tables[Node.self()] == :observer_web_node_metrics
+  end
+
+  test "a node coming back reuses its table" do
+    node = :returning@nohost
+
+    send(Storage, {:nodeup, node})
+    %{node_metric_tables: %{^node => table}} = :sys.get_state(Storage)
+
+    send(Storage, {:nodedown, node})
+    send(Storage, {:nodeup, node})
+
+    assert %{node_metric_tables: %{^node => ^table}} = :sys.get_state(Storage)
+  end
+
   defp build_metric(node, name, value) do
     %{
       metrics: [

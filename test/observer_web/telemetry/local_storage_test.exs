@@ -219,7 +219,6 @@ defmodule ObserverWeb.Telemetry.LocalStorageTest do
   end
 
   defp metric_table(context) do
-    node = Node.self()
-    Map.put(context, :metric_table, String.to_atom("#{node}::observer-web-metrics"))
+    Map.put(context, :metric_table, :observer_web_node_metrics)
   end
 end

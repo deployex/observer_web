@@ -6,6 +6,7 @@
  * [[`PR-121`](https://github.com/deployex/observer_web/pull/121)] `:read_only` access no longer shows a process's state, dictionary or LiveView assigns, nor the internal state, dictionary, messages and stack of a dumped process, and no longer allows uploading a crash dump. Resolvers that return a keyword list must add `inspect_state: true` and `upload_crashdump: true` to keep them; `:all` is unchanged
 
 ### Bug fixes
+ * [[`PR-123`](https://github.com/deployex/observer_web/pull/123)] Stop creating an atom for every monitored process or port and for every node's metric table; the VM never frees atoms
  * [[`PR-120`](https://github.com/deployex/observer_web/pull/120)] Export `observer_dashboard/1,2` and `observer_api/1,2` in `.formatter.exs` (it exported `live_dashboard/1,2`), so `mix format` in apps with `:observer_web` in `import_deps` keeps the router macros without parentheses
 
 ### Enhancements

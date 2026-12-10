@@ -45,10 +45,9 @@ defmodule ObserverWeb.Monitor.ProcessPortTest do
       {:ok, info} = Monitor.start_id_monitor(test_pid)
 
       assert %ProcessPort{} = info
-      assert info.event == [:vm, :process, :memory, info.atomized_id]
-      assert is_atom(info.atomized_id)
-      assert String.starts_with?(Atom.to_string(info.atomized_id), "pid_")
-      assert info.metric == Enum.join(info.event ++ [:total], ".")
+      assert is_binary(info.id)
+      assert String.starts_with?(info.id, "pid_")
+      assert info.metric == "vm.process.memory.#{info.id}.total"
 
       # Clean up
       Process.exit(test_pid, :kill)
@@ -61,10 +60,9 @@ defmodule ObserverWeb.Monitor.ProcessPortTest do
       {:ok, info} = Monitor.start_id_monitor(port)
 
       assert %ProcessPort{} = info
-      assert info.event == [:vm, :port, :memory, info.atomized_id]
-      assert is_atom(info.atomized_id)
-      assert String.starts_with?(Atom.to_string(info.atomized_id), "port_")
-      assert info.metric == Enum.join(info.event ++ [:total], ".")
+      assert is_binary(info.id)
+      assert String.starts_with?(info.id, "port_")
+      assert info.metric == "vm.port.memory.#{info.id}.total"
 
       # Clean up
       :gen_tcp.close(port)
@@ -194,98 +192,151 @@ defmodule ObserverWeb.Monitor.ProcessPortTest do
     end
   end
 
-  describe "id_to_struct/1 for PIDs" do
-    test "converts PID to proper struct format" do
+  describe "identifier naming" do
+    test "names a process after its pid without the inspect punctuation" do
       test_pid = spawn(fn -> Process.sleep(:infinity) end)
 
       {:ok, info} = Monitor.start_id_monitor(test_pid)
-      atomized_id = info.atomized_id
 
-      # Check atomized_id format
-      atomized_str = Atom.to_string(atomized_id)
-      assert String.starts_with?(atomized_str, "pid_")
-      refute String.contains?(atomized_str, "#PID<")
-      refute String.contains?(atomized_str, ">")
-      refute String.contains?(atomized_str, ".")
+      expected =
+        test_pid
+        |> inspect()
+        |> String.replace(["#PID<", ">"], "")
+        |> String.replace(".", "_")
 
-      # Check event structure
-      assert [:vm, :process, :memory, ^atomized_id] = info.event
+      assert info.id == "pid_" <> expected
+      assert info.metric == "vm.process.memory.pid_#{expected}.total"
 
-      # Check metric structure
-      assert String.starts_with?(info.metric, "vm.process.memory.")
-      assert String.ends_with?(info.metric, ".total")
-
-      # Clean up
       Process.exit(test_pid, :kill)
       Monitor.stop_id_monitor(test_pid)
     end
-  end
 
-  describe "id_to_struct/1 for Ports" do
-    test "converts Port to proper struct format" do
+    test "names a port after its identifier without the inspect punctuation" do
       {:ok, port} = :gen_tcp.listen(0, [])
 
       {:ok, info} = Monitor.start_id_monitor(port)
-      atomized_id = info.atomized_id
 
-      # Check atomized_id format
-      atomized_str = Atom.to_string(atomized_id)
-      assert String.starts_with?(atomized_str, "port_")
-      refute String.contains?(atomized_str, "#Port<")
-      refute String.contains?(atomized_str, ">")
-      refute String.contains?(atomized_str, ".")
+      expected =
+        port
+        |> inspect()
+        |> String.replace(["#Port<", ">"], "")
+        |> String.replace(".", "_")
 
-      # Check event structure
-      assert [:vm, :port, :memory, ^atomized_id] = info.event
+      assert info.id == "port_" <> expected
+      assert info.metric == "vm.port.memory.port_#{expected}.total"
 
-      # Check metric structure
-      assert String.starts_with?(info.metric, "vm.port.memory.")
-      assert String.ends_with?(info.metric, ".total")
-
-      # Clean up
       :gen_tcp.close(port)
       Monitor.stop_id_monitor(port)
     end
   end
 
-  describe "telemetry integration" do
-    test "attaches telemetry handler when monitoring starts" do
+  describe "publishing" do
+    # Monitoring one identifier first loads every module and atom the code path itself needs,
+    # so the count taken afterwards only moves if an identifier adds atoms of its own.
+    test "monitoring further processes and ports creates no atoms" do
+      warm_up = spawn(fn -> Process.sleep(:infinity) end)
+      {:ok, _info} = Monitor.start_id_monitor(warm_up)
+      send(Process.whereis(ProcessPort), :refresh_metrics)
+      _ = :sys.get_state(ProcessPort)
+      Monitor.stop_id_monitor(warm_up)
+
+      atoms_before = :erlang.system_info(:atom_count)
+
+      pids = for _ <- 1..25, do: spawn(fn -> Process.sleep(:infinity) end)
+      ports = for _ <- 1..5, do: elem(:gen_tcp.listen(0, []), 1)
+
+      for id <- pids ++ ports, do: {:ok, _info} = Monitor.start_id_monitor(id)
+      send(Process.whereis(ProcessPort), :refresh_metrics)
+      _ = :sys.get_state(ProcessPort)
+      for id <- pids ++ ports, do: :ok = Monitor.stop_id_monitor(id)
+
+      assert :erlang.system_info(:atom_count) == atoms_before
+
+      Enum.each(pids, &Process.exit(&1, :kill))
+      Enum.each(ports, &:gen_tcp.close/1)
+    end
+
+    test "attaches no telemetry handler" do
       test_pid = spawn(fn -> Process.sleep(:infinity) end)
 
-      initial_handlers = :telemetry.list_handlers([])
+      handlers_before = :telemetry.list_handlers([])
       {:ok, _info} = Monitor.start_id_monitor(test_pid)
-      final_handlers = :telemetry.list_handlers([])
 
-      # Should have one more handler
-      assert length(final_handlers) == length(initial_handlers) + 1
+      assert :telemetry.list_handlers([]) == handlers_before
 
-      # Clean up
       Process.exit(test_pid, :kill)
       Monitor.stop_id_monitor(test_pid)
     end
 
-    test "detaches telemetry handler when monitoring stops" do
-      test_pid = spawn(fn -> Process.sleep(:infinity) end)
+    test "pushes a process's memory under its metric on refresh" do
+      test_pid = self()
+      monitored = spawn(fn -> Process.sleep(:infinity) end)
 
-      {:ok, info} = Monitor.start_id_monitor(test_pid)
-      handlers_before = :telemetry.list_handlers([])
+      stub(ObserverWeb.TelemetryMock, :push_data, fn event ->
+        send(test_pid, {:pushed, event})
+        :ok
+      end)
 
-      Monitor.stop_id_monitor(test_pid)
-      handlers_after = :telemetry.list_handlers([])
+      {:ok, info} = Monitor.start_id_monitor(monitored)
+      send(Process.whereis(ProcessPort), :refresh_metrics)
 
-      # Should have one fewer handler
-      assert length(handlers_after) == length(handlers_before) - 1
+      assert_receive {:pushed, %{metrics: [metric], measurements: measurements, reporter: node}}
 
-      # Verify handler is removed
-      handler =
-        Enum.find(handlers_after, fn h ->
-          h.id == {ProcessPort, info.event, self()}
-        end)
+      assert node == Node.self()
+      assert metric.name == info.metric
+      assert metric.type == "summary"
+      assert metric.unit == ""
+      assert metric.info == ""
+      assert metric.tags == %{}
+      assert is_integer(metric.value) and metric.value > 0
+      assert metric.value == measurements.total
+      assert Map.has_key?(measurements, :heap_size)
 
-      assert handler == nil
+      Process.exit(monitored, :kill)
+      Monitor.stop_id_monitor(monitored)
+    end
 
-      # Clean up
-      Process.exit(test_pid, :kill)
+    test "pushes a port's memory under its metric on refresh" do
+      test_pid = self()
+      {:ok, port} = :gen_tcp.listen(0, [])
+
+      stub(ObserverWeb.TelemetryMock, :push_data, fn event ->
+        send(test_pid, {:pushed, event})
+        :ok
+      end)
+
+      {:ok, info} = Monitor.start_id_monitor(port)
+      send(Process.whereis(ProcessPort), :refresh_metrics)
+
+      assert_receive {:pushed, %{metrics: [metric], measurements: %{total: total}}}
+
+      assert metric.name == info.metric
+      assert metric.value == total
+
+      :gen_tcp.close(port)
+      Monitor.stop_id_monitor(port)
+    end
+
+    test "pushes a gap when monitoring stops" do
+      test_pid = self()
+      monitored = spawn(fn -> Process.sleep(:infinity) end)
+
+      {:ok, info} = Monitor.start_id_monitor(monitored)
+
+      stub(ObserverWeb.TelemetryMock, :push_data, fn event ->
+        send(test_pid, {:pushed, event})
+        :ok
+      end)
+
+      Monitor.stop_id_monitor(monitored)
+
+      assert_receive {:pushed, %{metrics: [metric], measurements: measurements}}
+
+      assert metric.name == info.metric
+      assert metric.value == nil
+      assert measurements.total == nil
+
+      Process.exit(monitored, :kill)
     end
   end
 end
