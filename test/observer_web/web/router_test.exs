@@ -122,6 +122,51 @@ defmodule Observer.Web.RouterTest do
     end
   end
 
+  describe ".formatter.exs" do
+    @formatter_path Path.expand("../../../.formatter.exs", __DIR__)
+    @router_macros [
+      observer_dashboard: 1,
+      observer_dashboard: 2,
+      observer_api: 1,
+      observer_api: 2
+    ]
+
+    setup do
+      {formatter, _binding} = Code.eval_file(@formatter_path)
+
+      %{formatter: formatter}
+    end
+
+    test "exports the router macros as locals without parens", %{formatter: formatter} do
+      exported = get_in(formatter, [:export, :locals_without_parens])
+
+      assert Enum.sort(exported) == Enum.sort(@router_macros)
+      assert Enum.sort(formatter[:locals_without_parens]) == Enum.sort(@router_macros)
+    end
+
+    test "only exports macros defined by the router", %{formatter: formatter} do
+      macros = Router.__info__(:macros)
+
+      for {name, arity} <- get_in(formatter, [:export, :locals_without_parens]) do
+        assert {name, arity} in macros,
+               "#{name}/#{arity} is exported in .formatter.exs but is not an Observer.Web.Router macro"
+      end
+    end
+
+    test "keeps the router macros paren-free when formatting", %{formatter: formatter} do
+      opts = [locals_without_parens: get_in(formatter, [:export, :locals_without_parens])]
+
+      for source <- [
+            ~s|observer_dashboard "/observer"|,
+            ~s|observer_dashboard "/observer", resolver: MyApp.Resolver|,
+            ~s|observer_api "/observer/api"|,
+            ~s|observer_api "/observer/api", resolver: MyApp.Resolver|
+          ] do
+        assert source |> Code.format_string!(opts) |> IO.iodata_to_binary() == source
+      end
+    end
+  end
+
   defp options_to_session(opts) do
     :get
     |> conn("/observer")

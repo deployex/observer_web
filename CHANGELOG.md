@@ -6,7 +6,7 @@
  * None
 
 ### Bug fixes
- * None
+ * [[`PR-120`](https://github.com/deployex/observer_web/pull/120)] Export `observer_dashboard/1,2` and `observer_api/1,2` in `.formatter.exs` (it exported `live_dashboard/1,2`), so `mix format` in apps with `:observer_web` in `import_deps` keeps the router macros without parentheses
 
 ### Enhancements
  * [[`PR-119`](https://github.com/deployex/observer_web/pull/119)] Count connected Phoenix LiveView sockets from each channel's process dictionary instead of fetching its whole state with `:sys.get_state/2` on every poll
