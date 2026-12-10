@@ -274,6 +274,10 @@ defmodule Observer.Web.Router do
 
         get "/ets", Observer.Web.Api, [action: :ets, resolver: resolver], as: false
 
+        get "/mnesia", Observer.Web.Api, [action: :mnesia, resolver: resolver], as: false
+
+        get "/network", Observer.Web.Api, [action: :network, resolver: resolver], as: false
+
         get "/apps", Observer.Web.Api, [action: :apps, resolver: resolver], as: false
       end
     end

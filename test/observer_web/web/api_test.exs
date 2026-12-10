@@ -21,6 +21,8 @@ defmodule Observer.Web.ApiTest do
     assert %{"endpoints" => endpoints, "nodes" => nodes} = json_response(conn, 200)
     assert "system" in endpoints
     assert "processes" in endpoints
+    assert "mnesia" in endpoints
+    assert "network" in endpoints
     assert to_string(Node.self()) in nodes
   end
 
@@ -65,6 +67,68 @@ defmodule Observer.Web.ApiTest do
     assert %{"tables" => tables} = json_response(conn, 200)
     assert tables != []
     assert %{"name" => _name, "owner" => "#PID" <> _rest, "size" => _size} = hd(tables)
+  end
+
+  test "GET /mnesia reports not running when Mnesia is down", %{conn: conn} do
+    conn = get(conn, "/observer-api/mnesia")
+
+    assert %{"running" => false, "tables" => []} = json_response(conn, 200)
+  end
+
+  test "GET /mnesia ranks tables by memory with bounded limit", %{conn: conn} do
+    :ok = :mnesia.start()
+    on_exit(fn -> :mnesia.stop() end)
+
+    :mnesia.create_table(:api_test_small, attributes: [:key], ram_copies: [node()])
+    :mnesia.create_table(:api_test_big, attributes: [:key, :padding], ram_copies: [node()])
+    :mnesia.dirty_write({:api_test_big, :row, :binary.copy(<<0>>, 10_000)})
+
+    conn = get(conn, "/observer-api/mnesia?limit=1")
+
+    assert %{"running" => true, "tables" => [table]} = json_response(conn, 200)
+    assert table["name"] == "api_test_big"
+  end
+
+  test "GET /mnesia reports unreachable nodes with a 502", %{conn: conn} do
+    stub(ObserverWeb.RpcMock, :call, fn _node, _module, _function, _args, _timeout ->
+      {:badrpc, :nodedown}
+    end)
+
+    conn = get(conn, "/observer-api/mnesia")
+
+    assert %{"error" => "could not read node"} = json_response(conn, 502)
+  end
+
+  test "GET /network lists inet ports and sockets", %{conn: conn} do
+    conn = get(conn, "/observer-api/network")
+
+    assert %{"node" => node, "ports" => ports, "sockets" => sockets} = json_response(conn, 200)
+    assert node == to_string(Node.self())
+    assert is_list(ports)
+    assert is_list(sockets)
+
+    for port <- ports do
+      assert %{"port" => "#Port" <> _rest} = port
+      refute Map.has_key?(port, "recv_diff")
+      refute Map.has_key?(port, "inet")
+    end
+
+    for socket <- sockets do
+      assert %{"id" => _id, "kind" => kind} = socket
+      refute Map.has_key?(socket, "id_str")
+      refute Map.has_key?(socket, "info")
+      if is_binary(kind), do: refute(String.starts_with?(kind, ":"))
+    end
+  end
+
+  test "GET /network reports unreachable nodes with a 502", %{conn: conn} do
+    stub(ObserverWeb.RpcMock, :call, fn _node, _module, _function, _args, _timeout ->
+      {:badrpc, :nodedown}
+    end)
+
+    conn = get(conn, "/observer-api/network")
+
+    assert %{"error" => "could not read node"} = json_response(conn, 502)
   end
 
   test "GET /apps lists running applications", %{conn: conn} do

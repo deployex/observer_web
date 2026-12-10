@@ -382,9 +382,11 @@ Available endpoints (all accept an optional `?node=` parameter):
 - `GET /observer/api/system` - runtime info, VM limits and allocator utilization
 - `GET /observer/api/processes?sort_by=memory&limit=50` - etop-style process ranking
 - `GET /observer/api/ets` - ETS tables with size/memory/owner metadata
+- `GET /observer/api/mnesia?limit=50` - Mnesia tables with size/memory/owner metadata, ranked by memory
+- `GET /observer/api/network?limit=50` - inet ports and NIF sockets, each ranked by transfer volume
 - `GET /observer/api/apps` - running applications
 
-See `Observer.Web.Api` for details.
+See `Observer.Web.Api` for details, or `guides/openapi.yaml` for the full OpenAPI description.
 Access control uses the same `Observer.Web.Resolver` behaviour as the dashboard.
 
 > #### Protect the API {: .warning}
