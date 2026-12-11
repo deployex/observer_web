@@ -96,4 +96,34 @@ defmodule ObserverWeb.Tracer.ToolCountIntegrationTest do
 
     assert_receive {:trace_session_timeout, ^session_id}, 1_000
   end
+
+  # A session that reaches max_messages is stopped by the tracer server, and the requester is
+  # only told once :dbg is gone. Stopped from the trace handler instead, :dbg could still be
+  # shutting down when the next session set its trace patterns, and took them down with it:
+  # that session then saw one event or none and ran into its timeout.
+  test "a session started as soon as the previous one ends still sees its calls" do
+    node = Node.self()
+
+    functions = [
+      %{
+        arity: 2,
+        function: :testing_adding_fun,
+        match_spec: [],
+        module: TracerFixtures,
+        node: node
+      }
+    ]
+
+    for _round <- 1..30 do
+      assert {:ok, %{session_id: session_id}} =
+               Tracer.start_trace(functions, %{max_messages: 3, tool: :count})
+
+      for _call <- 1..3, do: TracerFixtures.testing_adding_fun(1, 1)
+
+      assert_receive {:tool_report, ^session_id, report}, 1_000
+      assert [{{^node, TracerFixtures, :testing_adding_fun, 2, nil}, 3}] = report
+      assert_receive {:stop_tracing, ^session_id}, 1_000
+      assert Tracer.state().status == :idle
+    end
+  end
 end

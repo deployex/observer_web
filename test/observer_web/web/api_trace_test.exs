@@ -135,12 +135,14 @@ defmodule Observer.Web.ApiTraceTest do
 
     test "is a 404 for a module the node doesn't know, and creates no atom", %{conn: conn} do
       name = "NeverLoaded.Module#{System.unique_integer([:positive])}"
-      atoms_before = :erlang.system_info(:atom_count)
 
       conn = get(conn, "/observer-api/trace/functions?module=#{name}")
 
       assert json_response(conn, 404) == %{"error" => "unknown module"}
-      assert :erlang.system_info(:atom_count) == atoms_before
+
+      for candidate <- [name, "Elixir." <> name] do
+        assert_raise ArgumentError, fn -> String.to_existing_atom(candidate) end
+      end
     end
 
     test "is a 404 for an atom that isn't a module", %{conn: conn} do

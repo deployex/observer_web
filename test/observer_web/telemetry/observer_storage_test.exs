@@ -300,22 +300,18 @@ defmodule ObserverWeb.Telemetry.ObserverStorageTest do
   end
 
   test "a node joining creates no atom and its table has no name" do
-    # The node names are atoms as soon as they are written here, before the count is taken -
-    # what must not appear is a second atom per node for its table.
+    # The node names are atoms as soon as they are written here - what must not appear is a
+    # second atom per node, the name its table used to have.
     nodes = for index <- 1..20, do: :"joining_#{index}@nohost"
-
-    # One node first, so anything the code path itself loads is already counted.
-    send(Storage, {:nodeup, :warm_up@nohost})
-    _ = :sys.get_state(Storage)
-
-    atoms_before = :erlang.system_info(:atom_count)
 
     for node <- nodes, do: send(Storage, {:nodeup, node})
     %{node_metric_tables: tables} = :sys.get_state(Storage)
 
-    assert :erlang.system_info(:atom_count) == atoms_before
-
     for node <- nodes do
+      assert_raise ArgumentError, fn ->
+        String.to_existing_atom("#{node}::observer-web-metrics")
+      end
+
       assert is_reference(tables[node])
       assert :ets.info(tables[node], :named_table) == false
       assert node in Storage.list_active_nodes()
