@@ -1,11 +1,11 @@
 defmodule Observer.Web.Api do
   @moduledoc """
-  Read-only JSON API over the Observer Web collectors, mounted with
-  `Observer.Web.Router.observer_api/2`.
+  JSON API over the Observer Web collectors, mounted with `Observer.Web.Router.observer_api/2`.
 
-  The API is aimed at automation and AI agents: every endpoint returns a bounded, JSON-encoded
-  snapshot of the same data the dashboard pages render, collected through the existing RPC
-  layer, so it works against any node in the cluster.
+  The API is aimed at automation and AI agents: every `GET` endpoint returns a bounded,
+  JSON-encoded snapshot of the same data the dashboard pages render, collected through the
+  existing RPC layer, so it works against any node in the cluster. `POST /trace` is the one
+  endpoint that acts on the observed system, and the only one `:read_only` access is refused.
 
   ## Endpoints
 
@@ -68,18 +68,45 @@ defmodule Observer.Web.Api do
     read from the dashboard's own host, never fetched from a remote node. `configured: false`
     with an empty `dumps` list and a `hint` when no directory is configured.
 
+  * `GET /trace` - whether a trace session is running (`status` is `idle` or `running`), the
+    tools and match specs `POST /trace` accepts, and its limits. Takes no `node` parameter:
+    the tracer runs on the node the API is mounted on, whichever node it traces.
+  * `GET /trace/functions?module=<module>` - the functions of one module loaded on the node, as
+    `name/arity` strings. `module` is written as Elixir prints it (`MyApp.Worker`, `:lists`);
+    `400` if it's missing, `404` if the node hasn't loaded it.
+  * `POST /trace` - traces one function and answers when the session ends
+    (`Observer.Web.Api.Trace`). Parameters go in the query string or in a JSON body the host's
+    pipeline has already parsed: `module` and `function` (required), `arity` (every arity of
+    the function when absent), `tool`, `max_messages`, `timeout_seconds`, `match_spec` and
+    `node`. The request blocks until `max_messages` trace events were seen or
+    `timeout_seconds` passed (default 10, capped at 60), and `ended_by` says which.
+      * `tool=count` (the default) answers with how often each function was called, and
+        `tool=duration` with the calls, minimum, maximum, average and total time in
+        microseconds. Neither sees an argument. `max_messages` defaults to 100, capped at
+        1000; `duration` spends two events on a call, one entering and one returning.
+      * `tool=display` answers with one formatted line per event, including the call's
+        arguments. `max_messages` defaults to 5, capped at 50. `match_spec` adds
+        `return_trace`, `exception_trace` or `caller` to it.
+      * Needs the `:start_trace` access action, and `tool=display` needs `:inspect_state` as
+        well: `403` otherwise. `400` on a missing or invalid parameter, `404` if the node,
+        module or function is unknown, `409` while another session is running - the tracer
+        holds one at a time, shared with the Tracing and Profiling pages.
+
   A `hint` is only ever present on an empty result whose cause is configuration rather than
   the system being quiet. It is prose for whoever reads the response, not a stable identifier.
 
   Access control goes through the same `Observer.Web.Resolver` used by the dashboard:
-  `{:forbidden, _}` access renders a `403`. Since every endpoint is read-only, both `:all` and
-  `:read_only` access are accepted.
+  `{:forbidden, _}` access renders a `403`. Every `GET` endpoint is read-only, so both `:all`
+  and `:read_only` access are accepted there; `POST /trace` checks the access actions listed
+  above. A `POST` also has to pass the host's own pipeline, so mount the API where no CSRF
+  token is expected (an `:api` pipeline, not `:browser`).
   """
 
   @behaviour Plug
 
   import Plug.Conn
 
+  alias Observer.Web.Api.Trace
   alias Observer.Web.Resolver
   alias ObserverWeb.Apps
   alias ObserverWeb.Crashdump
@@ -91,7 +118,7 @@ defmodule Observer.Web.Api do
   alias ObserverWeb.SystemInfo
   alias ObserverWeb.Telemetry
 
-  @endpoints ~w(system processes process ets mnesia network logs metrics apps crashdump)
+  @endpoints ~w(system processes process ets mnesia network logs metrics apps crashdump trace)
 
   @sort_by_values %{
     "reductions" => :reductions,
@@ -147,8 +174,10 @@ defmodule Observer.Web.Api do
       {:forbidden, _path} ->
         send_json(conn, 403, %{error: "forbidden"})
 
-      _read_only_or_all ->
-        dispatch(conn, action)
+      access ->
+        conn
+        |> put_private(:observer_web_access, access)
+        |> dispatch(action)
     end
   end
 
@@ -171,6 +200,24 @@ defmodule Observer.Web.Api do
   # Crash dumps are only ever read from the dashboard's own host, so there's no node to
   # resolve at all - this also skips resolve_node/1.
   defp dispatch(conn, :crashdump), do: render_crashdump(conn)
+
+  # The tracer always runs on the node the API is mounted on, so its status has no node.
+  defp dispatch(conn, :trace_status), do: send_result(conn, Trace.status())
+
+  defp dispatch(conn, :trace_run) do
+    params = request_params(conn)
+
+    case resolve_node(params["node"]) do
+      {:ok, node} ->
+        send_result(conn, Trace.run(node, params, conn.private.observer_web_access))
+
+      :error ->
+        send_json(conn, 404, %{error: "unknown node"})
+    end
+  rescue
+    # Listing a node's modules and functions is an RPC that raises when the node goes away.
+    error -> send_json(conn, 502, %{error: "could not read node", reason: inspect(error)})
+  end
 
   defp dispatch(conn, action) do
     case resolve_node(conn.query_params["node"]) do
@@ -310,6 +357,12 @@ defmodule Observer.Web.Api do
             send_json(conn, 502, %{error: "could not read node", reason: inspect(reason)})
         end
     end
+  end
+
+  defp render(conn, :trace_functions, node) do
+    send_result(conn, Trace.functions(node, conn.query_params))
+  rescue
+    error -> send_json(conn, 502, %{error: "could not read node", reason: inspect(error)})
   end
 
   defp render(conn, :apps, node) do
@@ -625,6 +678,15 @@ defmodule Observer.Web.Api do
   end
 
   defp parse_positive_integer(_non_binary), do: nil
+
+  # A JSON body only counts when the host's pipeline parsed it; the API never reads the
+  # body itself. Body values win over the query string.
+  defp request_params(%Plug.Conn{body_params: %Plug.Conn.Unfetched{}} = conn),
+    do: conn.query_params
+
+  defp request_params(conn), do: Map.merge(conn.query_params, conn.body_params)
+
+  defp send_result(conn, {status, payload}), do: send_json(conn, status, payload)
 
   # sobelow_skip ["XSS.SendResp"]
   # Sobelow flags any send_resp/2 body as potential XSS since it can't verify the response is

@@ -9,6 +9,11 @@ defmodule ObserverWeb.Tracer do
   @default_session_timeout_ms 30_000
   @default_max_msg 5
 
+  # Hard limits of a session, whoever starts it. The pages and the JSON API ask for less; these
+  # only stop a caller that doesn't.
+  @max_session_timeout_ms 300_000
+  @max_messages_limit 10_000
+
   @type t :: %__MODULE__{
           status: :idle | :running,
           session_id: binary() | nil,
@@ -152,11 +157,27 @@ defmodule ObserverWeb.Tracer do
   tools instead accumulate events and report a single `{:tool_report, session_id, report}` message
   when the session ends. `:tool_opts` passes per-tool options, e.g. `%{aggregation: :avg}` for
   `:duration`.
+
+  `:max_messages` and `:session_timeout_ms` are brought within `limits/0`, so a session always
+  ends: a form's `max` attribute is advice to the browser, not a limit.
   """
   @spec start_trace(functions :: list(), attrs :: map()) ::
           {:ok, t()} | {:error, :already_started}
   def start_trace(functions, attrs \\ %{}) do
+    attrs =
+      attrs
+      |> limit(:max_messages, @max_messages_limit)
+      |> limit(:session_timeout_ms, @max_session_timeout_ms)
+
     TServer.start_trace(functions, attrs)
+  end
+
+  @doc """
+  The largest `:max_messages` and `:session_timeout_ms` a session can have.
+  """
+  @spec limits :: %{max_messages: pos_integer(), session_timeout_ms: pos_integer()}
+  def limits do
+    %{max_messages: @max_messages_limit, session_timeout_ms: @max_session_timeout_ms}
   end
 
   @doc """
@@ -178,6 +199,16 @@ defmodule ObserverWeb.Tracer do
   ### ==========================================================================
   ### Private functions
   ### ==========================================================================
+  defp limit(attrs, key, ceiling) do
+    case attrs do
+      %{^key => value} when is_integer(value) ->
+        Map.put(attrs, key, value |> max(1) |> min(ceiling))
+
+      _absent_or_not_an_integer ->
+        attrs
+    end
+  end
+
   # coveralls-ignore-start
   defp regular_functions?(function) do
     String.contains?(function, "-anonymous-") or

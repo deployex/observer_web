@@ -9,6 +9,39 @@ defmodule ObserverWeb.TracerTest do
 
   setup :verify_on_exit!
 
+  test "limits/0" do
+    assert Tracer.limits() == %{max_messages: 10_000, session_timeout_ms: 300_000}
+  end
+
+  test "start_trace/2 brings max_messages and session_timeout_ms within the limits" do
+    functions = [
+      %{
+        arity: 2,
+        function: :testing_adding_fun,
+        match_spec: [],
+        module: TracerFixtures,
+        node: Node.self()
+      }
+    ]
+
+    assert {:ok, %{session_id: session_id} = state} =
+             Tracer.start_trace(functions, %{
+               max_messages: 1_000_000,
+               session_timeout_ms: 86_400_000
+             })
+
+    assert state.max_messages == 10_000
+    assert state.session_timeout_ms == 300_000
+    assert :ok = Tracer.stop_trace(session_id)
+
+    assert {:ok, %{session_id: session_id} = state} =
+             Tracer.start_trace(functions, %{max_messages: 0, session_timeout_ms: -5})
+
+    assert state.max_messages == 1
+    assert state.session_timeout_ms == 1
+    assert :ok = Tracer.stop_trace(session_id)
+  end
+
   test "get_modules/1" do
     RpcStubber.defaults()
 

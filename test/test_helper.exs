@@ -44,6 +44,13 @@ defmodule ReadOnlyResolver do
   def resolve_access(_user), do: :read_only
 end
 
+defmodule TraceOnlyResolver do
+  @behaviour Observer.Web.Resolver
+
+  @impl Observer.Web.Resolver
+  def resolve_access(_user), do: [start_trace: true]
+end
+
 defmodule Observer.Web.Test.FruitsPage do
   use Observer.Web.Page
 
@@ -87,6 +94,8 @@ defmodule Observer.Web.Test.Router do
   scope "/", ThisWontBeUsed, as: :this_wont_be_used do
     observer_api("/observer-api")
     observer_api("/observer-api-limited", resolver: LimitedResolver)
+    observer_api("/observer-api-read-only", resolver: ReadOnlyResolver)
+    observer_api("/observer-api-trace-only", resolver: TraceOnlyResolver)
   end
 end
 

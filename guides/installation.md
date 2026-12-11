@@ -214,9 +214,12 @@ this list:
    rows and `crashdump_dirs` lists dumps, which contain the state of every process at crash
    time, to everyone who can open the dashboard - see the sections below.
 
-6. **Protect the JSON API the same way.** It is read-only and never returns process state,
-   but it does describe your runtime, down to each application's supervision tree. Both `:all` and `:read_only` may call it; only
-   `{:forbidden, _}` is refused.
+6. **Protect the JSON API the same way.** Its `GET` endpoints are read-only and never return
+   process state, but they do describe your runtime, down to each application's supervision
+   tree. Both `:all` and `:read_only` may call them; only `{:forbidden, _}` is refused.
+   `POST /trace` is the exception: it starts a trace, so it needs `:start_trace`, and its
+   `display` tool, which returns call arguments, needs `:inspect_state` too. A credential
+   handed to an agent should resolve to `:read_only` unless you want that agent to trace.
 
 ### Customize the Dashboard
 
@@ -416,7 +419,8 @@ Once a file handler exists on a node, the Logs page lists it in the Log File sel
 Reads are always bounded (16 KB to 1 MB per request) and restricted to the files exposed by the logger handlers - the dashboard never accepts free-form paths.
 ### Machine-readable JSON API (opt-in)
 
-For automation and AI agents, Observer Web can expose a read-only JSON API over the same collectors the dashboard pages use.
+For automation and AI agents, Observer Web can expose a JSON API over the same collectors the dashboard pages use.
+Every `GET` endpoint is read-only; `POST /trace` is the one endpoint that acts on the system, and it is refused to `:read_only` access.
 The API is a separate mount, so you place it inside whatever pipeline carries your API authentication:
 
 ```elixir
@@ -446,6 +450,14 @@ Available endpoints (all accept an optional `?node=` parameter):
 - `GET /observer/api/apps` - running applications
 - `GET /observer/api/apps/tree?app=<name>&depth=3` - one application's supervision tree
 - `GET /observer/api/crashdump` - `erl_crash.dump` files found in the host-allowlisted directories
+- `GET /observer/api/trace` - whether a trace session is running, and the tools and limits `POST /trace` accepts
+- `GET /observer/api/trace/functions?module=<module>` - the functions of one loaded module
+- `POST /observer/api/trace?module=<module>&function=<name>&tool=count&max_messages=100&timeout_seconds=10` - trace one function and answer when the session ends
+
+`POST /trace` blocks until `max_messages` trace events were seen or `timeout_seconds` passed (capped at 60), then answers with the result.
+The `count` and `duration` tools never see an argument; the `display` tool returns each call with its arguments.
+The tracer holds one session at a time, shared with the Tracing and Profiling pages, so a second request gets a `409` until the first ends.
+Mount the API in a pipeline without CSRF protection (an `:api` pipeline), or the `POST` is rejected before it reaches Observer Web.
 
 See `Observer.Web.Api` for details, or `guides/openapi.yaml` for the full OpenAPI description.
 Access control uses the same `Observer.Web.Resolver` behaviour as the dashboard.

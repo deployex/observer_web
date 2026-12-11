@@ -742,7 +742,7 @@ defmodule Observer.Web.ApiTest do
       |> MapSet.new()
     end
 
-    # The test router mounts the API twice; only the "/observer-api" mount is compared.
+    # The test router mounts the API several times; only the "/observer-api" mount is compared.
     defp mounted_api_paths do
       for %{path: path, plug: Observer.Web.Api} <- Router.__routes__(),
           relative = relative_api_path(path),
