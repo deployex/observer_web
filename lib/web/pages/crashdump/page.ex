@@ -22,9 +22,6 @@ defmodule Observer.Web.Crashdump.Page do
 
   @displayed_rows 250
 
-  # What a dumped process held, as opposed to what it was: only shown with :inspect_state.
-  @state_detail_keys ~w(int_state dict msg_q last_calls stack_dump)a
-
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
@@ -520,7 +517,8 @@ defmodule Observer.Web.Crashdump.Page do
 
   # Dropped here, before the details reach the assigns, rather than in the template.
   defp visible_details(details, true), do: details
-  defp visible_details(details, false), do: Map.drop(details, @state_detail_keys)
+  # What a dumped process held, as opposed to what it was: only shown with :inspect_state.
+  defp visible_details(details, false), do: Map.drop(details, Crashdump.state_fields())
 
   defp details_rows(details) do
     main = ~w(state init_func parent start_time current_func msg_q_len reds memory stack_heap

@@ -5,7 +5,8 @@ defmodule Observer.Web.Api do
   The API is aimed at automation and AI agents: every `GET` endpoint returns a bounded,
   JSON-encoded snapshot of the same data the dashboard pages render, collected through the
   existing RPC layer, so it works against any node in the cluster. `POST /trace` is the one
-  endpoint that acts on the observed system, and the only one `:read_only` access is refused.
+  endpoint that acts on the observed system. It and `POST /crashdump/load`, which parses a
+  crash dump on the node the API is mounted on, are the two `:read_only` access is refused.
 
   ## Endpoints
 
@@ -66,7 +67,29 @@ defmodule Observer.Web.Api do
   * `GET /crashdump` - `erl_crash.dump` files found in the host-allowlisted `:crashdump_dirs`
     (`ObserverWeb.Crashdump`), newest first. Takes no `node` parameter - dumps are only ever
     read from the dashboard's own host, never fetched from a remote node. `configured: false`
-    with an empty `dumps` list and a `hint` when no directory is configured.
+    with an empty `dumps` list and a `hint` when no directory is configured. `loaded` says
+    which dump is loaded or being loaded (`status` is `idle`, `loading` or `loaded`); a mount
+    whose answer has no `loaded` is a release without the four endpoints below.
+  * `POST /crashdump/load` - parses one of those dumps (`Observer.Web.Api.Crashdump`), given
+    its `path` in the query string or in a JSON body. One dump is loaded at a time, shared
+    with the Crashdump page. The request blocks until the dump is loaded or
+    `timeout_seconds` passed (default 30, capped at 120): `200` with the general information
+    of the dump, or `202` with `status: loading` while the parser is still at work. Needs the
+    `:load_crashdump` access action: `403` otherwise. `400` without a `path`, `404` if it is
+    not a listed dump, `409` while another dump is being loaded, `422` if the file could not
+    be parsed, `501` if the node has no `:observer` application.
+  * `GET /crashdump/info` - the loaded dump in general: the slogan it crashed with, when,
+    the node, and how many processes, tables, timers and atoms it held. `409` with a `hint`
+    when no dump is loaded, as for the two endpoints below.
+  * `GET /crashdump/processes?sort_by=memory|reductions|message_queue_len&limit=50&search=` -
+    the processes of the loaded dump, ranked by memory unless `sort_by` says otherwise.
+    `search` keeps the ones whose name or pid contains it; `total` counts every process of
+    the dump and `matched` the ones kept.
+  * `GET /crashdump/process?pid=<pid>` - one process of the loaded dump, `pid` being a value
+    from `GET /crashdump/processes`. What the process held - its internal state, dictionary,
+    messages, last calls and stack - is only returned with the `:inspect_state` access
+    action; without it they are left out and `state_hidden` is `true`. `400` if `pid` is
+    missing or malformed, `404` if the dump has no such process.
 
   * `GET /trace` - whether a trace session is running (`status` is `idle` or `running`), the
     tools and match specs `POST /trace` accepts, and its limits. Takes no `node` parameter:
@@ -97,8 +120,9 @@ defmodule Observer.Web.Api do
 
   Access control goes through the same `Observer.Web.Resolver` used by the dashboard:
   `{:forbidden, _}` access renders a `403`. Every `GET` endpoint is read-only, so both `:all`
-  and `:read_only` access are accepted there; `POST /trace` checks the access actions listed
-  above. A `POST` also has to pass the host's own pipeline, so mount the API where no CSRF
+  and `:read_only` access are accepted there; `POST /trace` and `POST /crashdump/load` check
+  the access actions listed above, and `GET /crashdump/process` returns less without
+  `:inspect_state`. A `POST` also has to pass the host's own pipeline, so mount the API where no CSRF
   token is expected (an `:api` pipeline, not `:browser`).
   """
 
@@ -106,10 +130,10 @@ defmodule Observer.Web.Api do
 
   import Plug.Conn
 
+  alias Observer.Web.Api.Crashdump
   alias Observer.Web.Api.Trace
   alias Observer.Web.Resolver
   alias ObserverWeb.Apps
-  alias ObserverWeb.Crashdump
   alias ObserverWeb.Ets
   alias ObserverWeb.Logs
   alias ObserverWeb.Mnesia
@@ -146,10 +170,6 @@ defmodule Observer.Web.Api do
   @no_log_handlers_hint "This node has no file-backed :logger handler, so there is nothing to tail. " <>
                           "It may still log to the console or to a collector; see the " <>
                           "\"Logs\" section of the installation guide to add a file handler."
-
-  @no_crashdump_dirs_hint "No crash dump directory is configured. Set " <>
-                            "`config :observer_web, crashdump_dirs: [...]` on the node the API " <>
-                            "is mounted on to list the dumps found there."
 
   @no_retention_hint "No points were recorded for this window and `data_retention_period` is " <>
                        "not configured, so metric history is not kept. Set " <>
@@ -199,7 +219,18 @@ defmodule Observer.Web.Api do
 
   # Crash dumps are only ever read from the dashboard's own host, so there's no node to
   # resolve at all - this also skips resolve_node/1.
-  defp dispatch(conn, :crashdump), do: render_crashdump(conn)
+  defp dispatch(conn, :crashdump), do: send_result(conn, Crashdump.list())
+  defp dispatch(conn, :crashdump_info), do: send_result(conn, Crashdump.info())
+
+  defp dispatch(conn, :crashdump_processes),
+    do: send_result(conn, Crashdump.processes(conn.query_params))
+
+  defp dispatch(conn, :crashdump_process),
+    do: send_result(conn, Crashdump.process(conn.query_params, conn.private.observer_web_access))
+
+  defp dispatch(conn, :crashdump_load) do
+    send_result(conn, Crashdump.load(request_params(conn), conn.private.observer_web_access))
+  end
 
   # The tracer always runs on the node the API is mounted on, so its status has no node.
   defp dispatch(conn, :trace_status), do: send_result(conn, Trace.status())
@@ -490,16 +521,6 @@ defmodule Observer.Web.Api do
   defp encode_relation(values) when is_list(values), do: Enum.map(values, &inspect/1)
   defp encode_relation(nil), do: nil
   defp encode_relation(value), do: inspect(value)
-
-  defp render_crashdump(conn) do
-    case Crashdump.list_dumps() do
-      {:ok, dumps} ->
-        send_json(conn, 200, %{configured: true, dumps: dumps})
-
-      {:error, :not_configured} ->
-        send_json(conn, 200, %{configured: false, dumps: [], hint: @no_crashdump_dirs_hint})
-    end
-  end
 
   defp render_metrics(conn) do
     nodes = Telemetry.list_active_nodes()

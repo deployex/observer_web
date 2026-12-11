@@ -108,6 +108,7 @@ defmodule Observer.Web.Test.Router do
     observer_api("/observer-api-limited", resolver: LimitedResolver)
     observer_api("/observer-api-read-only", resolver: ReadOnlyResolver)
     observer_api("/observer-api-trace-only", resolver: TraceOnlyResolver)
+    observer_api("/observer-api-load-dump-only", resolver: LoadDumpOnlyResolver)
   end
 end
 

@@ -30,6 +30,17 @@ defmodule ObserverWeb.Crashdump do
 
   alias ObserverWeb.Crashdump.Server
 
+  # What a dumped process held, as opposed to what it was
+  @state_fields ~w(int_state dict msg_q last_calls stack_dump)a
+
+  @doc """
+  The fields of `proc_details/1` that carry what the dumped process held: its internal state,
+  dictionary, messages, last calls and stack. The page and the JSON API only show them with
+  the `:inspect_state` access action.
+  """
+  @spec state_fields() :: [atom()]
+  def state_fields, do: @state_fields
+
   @doc """
   Whether the `:crashdump_viewer` parser is available on this node.
   """
