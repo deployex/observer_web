@@ -70,7 +70,8 @@ defmodule Observer.Web.Resolver do
   ```
   """
 
-  @type access :: :all | :read_only | {:forbidden, Path.t()}
+  # The keyword list grants single actions, e.g. `[start_trace: true]`: see resolve_access/1
+  @type access :: :all | :read_only | [{atom(), boolean()}] | {:forbidden, Path.t()}
 
   @type user :: term()
 
