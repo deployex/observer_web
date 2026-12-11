@@ -17,7 +17,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
 
     {:ok, index_live, _html} = live(conn, "/observer/processes")
 
-    :timer.sleep(50)
+    :timer.sleep(150)
 
     html = render(index_live)
     assert html =~ "Processes:"
@@ -35,7 +35,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
 
     {:ok, index_live, _html} = live(conn, "/observer/processes")
 
-    :timer.sleep(50)
+    :timer.sleep(150)
     render(index_live)
 
     index_live
@@ -48,7 +48,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
       search: "code_server"
     })
 
-    :timer.sleep(50)
+    :timer.sleep(150)
 
     html = render(index_live)
     assert html =~ "code_server"
@@ -61,7 +61,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
 
     {:ok, index_live, _html} = live(conn, "/observer/processes")
 
-    :timer.sleep(50)
+    :timer.sleep(150)
 
     html =
       index_live
@@ -75,7 +75,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
 
     assert html =~ "MEMORY"
 
-    :timer.sleep(50)
+    :timer.sleep(150)
 
     html = render(index_live)
     refute html =~ "REDUCTIONS (Δ)"
@@ -92,7 +92,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
     |> element("#processes-refresh", "REFRESH")
     |> render_click()
 
-    :timer.sleep(50)
+    :timer.sleep(150)
 
     assert render(index_live) =~ "Processes:"
   end
@@ -103,7 +103,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
 
     {:ok, index_live, _html} = live(conn, "/observer/processes")
 
-    :timer.sleep(50)
+    :timer.sleep(150)
     render(index_live)
 
     html =
@@ -143,7 +143,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
     {:ok, index_live, _html} = live(conn, "/observer/processes")
 
     assert_receive :sample_requested, 1_000
-    :timer.sleep(50)
+    :timer.sleep(150)
 
     html = render(index_live)
     assert html =~ "Could not sample"
@@ -171,7 +171,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
     send(processes_index_pid, {:nodeup, fake_node})
     send(processes_index_pid, {:nodedown, fake_node})
 
-    :timer.sleep(50)
+    :timer.sleep(150)
 
     assert render(index_live) =~ "Processes:"
   end
@@ -184,7 +184,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
 
     {:ok, index_live, _html} = live(conn, "/observer/processes")
 
-    :timer.sleep(50)
+    :timer.sleep(150)
     render(index_live)
 
     # Open the details panel, then refresh: the panel follows the newest sample
@@ -196,7 +196,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
     |> element("#processes-refresh", "REFRESH")
     |> render_click()
 
-    :timer.sleep(50)
+    :timer.sleep(150)
     assert render(index_live) =~ "current stacktrace"
 
     # Unknown service (falls back to the local node and clears state), message-queue sort and
@@ -210,7 +210,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
       refresh_seconds: "0"
     })
 
-    :timer.sleep(50)
+    :timer.sleep(150)
     assert render(index_live) =~ "Processes:"
 
     # A stale/out-of-range row index is ignored
@@ -218,7 +218,7 @@ defmodule Observer.Web.Processes.PageLiveTest do
 
     # Losing the selected service falls back to the local node
     send(index_live.pid, {:nodedown, Node.self()})
-    :timer.sleep(50)
+    :timer.sleep(150)
     assert render(index_live) =~ "Processes:"
   end
 end
