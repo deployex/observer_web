@@ -34,6 +34,9 @@ defmodule Observer.Web.SettingsComponent do
             do: "admin",
             else: Map.get(@user, :username) || Map.get(@user, :email) || "not defined"}
         </div>
+        <div class={["ml-2 px-2 py-0.5 rounded text-xs font-semibold", access_badge_class(@access)]}>
+          {access_label(@access)}
+        </div>
       </button>
 
       <div :if={@version.status == :warning} class="relative" id="version-info">
@@ -129,6 +132,21 @@ defmodule Observer.Web.SettingsComponent do
   defp sorted_versions(%{nodes: nodes, local: local}) do
     Enum.sort_by(nodes, fn {node, version} -> {version == local, to_string(node)} end)
   end
+
+  # A custom resolver may return a keyword list instead of :all or :read_only (see
+  # Observer.Web.Resolver), so this falls back to inspect/1 rather than assuming one of the two.
+  defp access_label(:all), do: "all access"
+  defp access_label(:read_only), do: "read-only"
+  defp access_label(access), do: inspect(access)
+
+  defp access_badge_class(:all),
+    do: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"
+
+  defp access_badge_class(:read_only),
+    do: "bg-amber-100 text-amber-700 dark:bg-amber-900 dark:text-amber-300"
+
+  defp access_badge_class(_access),
+    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
 
   attr :myself, :any, required: true
   attr :theme, :string, required: true

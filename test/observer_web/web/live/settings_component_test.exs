@@ -27,6 +27,27 @@ defmodule Observer.Web.SettingsComponentLiveTest do
            |> has_element?()
   end
 
+  test "Check access badge for all access", %{conn: conn} do
+    RpcStubber.defaults()
+
+    TelemetryStubber.defaults()
+
+    {:ok, _index_live, html} = live(conn, "/observer/tracing")
+
+    assert html =~ "all access"
+    refute html =~ "read-only"
+  end
+
+  test "Check access badge for read-only access", %{conn: conn} do
+    RpcStubber.defaults()
+
+    TelemetryStubber.defaults()
+
+    {:ok, _index_live, html} = live(conn, "/observer-read-only/tracing")
+
+    assert html =~ "read-only"
+  end
+
   test "Check cycle theme event", %{conn: conn} do
     RpcStubber.defaults()
 
