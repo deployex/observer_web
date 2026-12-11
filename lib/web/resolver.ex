@@ -124,15 +124,15 @@ defmodule Observer.Web.Resolver do
     process holds, so the API's `display` tool needs `:inspect_state` as well.
   * `:inspect_state` - read what a process holds: its state, its process dictionary and a
     LiveView's assigns on the Applications page, and the internal state, dictionary, messages
-    and stack of a dumped process on the Crashdump page and in the JSON API. Without it the state is never
-    requested from the process.
+    and stack of a dumped process on the Crashdump page and in the JSON API. Without it the
+    state is never requested from the process.
   * `:upload_crashdump` - upload an `erl_crash.dump` from the browser to be parsed on the
     dashboard node.
   * `:load_crashdump` - load a dump from the host-allowlisted `:crashdump_dirs`, on the
-    Crashdump page or through the JSON API's `POST /crashdump/load`. Parsing is
-    work on the dashboard node, and the loaded dump replaces the one every user of the page
-    sees. Without it the dumps are still listed, and a dump someone else loaded can be
-    browsed; what its processes held stays behind `:inspect_state`.
+    Crashdump page or through the JSON API's `POST /crashdump/load`. Parsing is work on the
+    dashboard node, and the loaded dump replaces the one every user of the page sees.
+    Without it the dumps are still listed, and a dump someone else loaded can be browsed;
+    what its processes held stays behind `:inspect_state`.
 
   Actions which aren't listed are considered disabled.
 

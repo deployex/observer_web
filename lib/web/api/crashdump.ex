@@ -39,6 +39,9 @@ defmodule Observer.Web.Api.Crashdump do
 
   @no_dump_loaded_hint "Load one of the dumps of GET /crashdump with POST /crashdump/load."
 
+  @loading_hint "A dump is being loaded. POST /crashdump/load with the same path waits for " <>
+                  "it, and GET /crashdump reports when it is loaded."
+
   @type response :: {pos_integer(), map()}
 
   @doc """
@@ -58,14 +61,18 @@ defmodule Observer.Web.Api.Crashdump do
   @doc """
   Loads the dump at `path` and waits for the parser, at most `timeout_seconds`. Answers 200
   with the general information of the dump once it is loaded, and 202 when the parser is still
-  at work by then: `list/0` reports when it is done.
+  at work by then: `list/0` reports when it is done, and so does calling this again with the
+  same path, which waits for the load already under way instead of starting another.
   """
   @spec load(map(), Resolver.access()) :: response()
   def load(params, access) do
+    timeout_seconds =
+      bounded(params["timeout_seconds"], @default_timeout_seconds, @max_timeout_seconds)
+
     with :ok <- check_access(access),
          {:ok, path} <- fetch_path(params),
          :ok <- start(path) do
-      await(path, deadline(params["timeout_seconds"]))
+      await(path, System.monotonic_time(:millisecond) + :timer.seconds(timeout_seconds))
     end
   end
 
@@ -91,7 +98,8 @@ defmodule Observer.Web.Api.Crashdump do
     with {:loaded, path} <- Crashdump.status(),
          {:ok, processes} <- Crashdump.processes() do
       {name, field} = sort_by(params["sort_by"])
-      search = String.downcase(params["search"] || "")
+      search = search(params["search"])
+      limit = bounded(params["limit"], @default_limit, @max_limit)
 
       rows =
         processes
@@ -104,7 +112,7 @@ defmodule Observer.Web.Api.Crashdump do
          sort_by: name,
          total: length(processes),
          matched: length(rows),
-         processes: rows |> Enum.take(limit(params["limit"])) |> Enum.map(&summary/1)
+         processes: rows |> Enum.take(limit) |> Enum.map(&summary/1)
        }}
     else
       _not_loaded -> no_dump_loaded()
@@ -136,8 +144,8 @@ defmodule Observer.Web.Api.Crashdump do
     end
   end
 
-  defp loaded do
-    case Crashdump.status() do
+  defp loaded(status \\ Crashdump.status()) do
+    case status do
       :idle -> %{status: "idle"}
       {:loading, path, percent} -> %{status: "loading", path: path, percent: percent}
       {:loaded, path} -> %{status: "loaded", path: path}
@@ -165,7 +173,7 @@ defmodule Observer.Web.Api.Crashdump do
         {404, %{error: "unknown dump", reason: "The path is not one GET /crashdump lists."}}
 
       {:error, :load_in_progress} ->
-        {409, %{error: "load in progress", reason: "Another dump is being loaded."}}
+        join(path)
 
       {:error, :crashdump_viewer_unavailable} ->
         {501,
@@ -181,21 +189,26 @@ defmodule Observer.Web.Api.Crashdump do
     end
   end
 
-  defp deadline(value) do
-    seconds =
-      case Integer.parse(to_string(value)) do
-        {seconds, ""} when seconds > 0 -> min(seconds, @max_timeout_seconds)
-        _invalid -> @default_timeout_seconds
-      end
+  # A second request for the dump that is being loaded waits for that load: it is how a
+  # client that was answered 202 keeps waiting. Any other path has to wait its turn.
+  defp join(path) do
+    case Crashdump.status() do
+      {:loading, ^path, _percent} ->
+        :ok
 
-    System.monotonic_time(:millisecond) + :timer.seconds(seconds)
+      _other ->
+        {409, %{error: "load in progress", reason: "Another dump is being loaded."}}
+    end
   end
 
   defp await(path, deadline) do
     case Crashdump.status() do
       {:loaded, ^path} ->
-        {200, info} = info()
-        {200, Map.put(info, :status, "loaded")}
+        # Another request may have started a load since the status was read
+        case info() do
+          {200, info} -> {200, Map.put(info, :status, "loaded")}
+          _replaced -> not_finished()
+        end
 
       {:loading, ^path, percent} ->
         if System.monotonic_time(:millisecond) < deadline do
@@ -207,18 +220,33 @@ defmodule Observer.Web.Api.Crashdump do
              status: "loading",
              path: path,
              percent: percent,
-             hint: "The parser is still at work. GET /crashdump reports when the dump is loaded."
+             hint:
+               "The parser is still at work. POST /crashdump/load with the same path " <>
+                 "keeps waiting, and GET /crashdump reports when the dump is loaded."
            }}
         end
 
       # The parser gave up, or someone loaded another dump meanwhile
       _other ->
-        {422,
-         %{error: "could not load the dump", reason: "The parser did not finish reading it."}}
+        not_finished()
     end
   end
 
-  defp no_dump_loaded, do: {409, %{error: "no dump loaded", hint: @no_dump_loaded_hint}}
+  defp not_finished do
+    {422, %{error: "could not load the dump", reason: "The parser did not finish reading it."}}
+  end
+
+  # A dump that is still being parsed cannot be read either: the hint says to wait for it
+  # rather than to load one.
+  defp no_dump_loaded do
+    case Crashdump.status() do
+      {:loading, _path, _percent} = status ->
+        {409, %{error: "no dump loaded", loaded: loaded(status), hint: @loading_hint}}
+
+      _other ->
+        {409, %{error: "no dump loaded", hint: @no_dump_loaded_hint}}
+    end
+  end
 
   defp sort_by(value) do
     case Map.fetch(@sort_by, value) do
@@ -227,12 +255,21 @@ defmodule Observer.Web.Api.Crashdump do
     end
   end
 
-  defp limit(value) do
-    case Integer.parse(to_string(value)) do
-      {limit, ""} when limit > 0 -> min(limit, @max_limit)
-      _invalid -> @default_limit
+  # Plug decodes a nested parameter (`search[a]=b`) into a map or a list: only text counts
+  defp search(value) when is_binary(value), do: String.downcase(value)
+  defp search(_absent), do: ""
+
+  # A JSON body carries a number, the query string its text. Anything else is the default.
+  defp bounded(value, _default, max) when is_integer(value) and value > 0, do: min(value, max)
+
+  defp bounded(value, default, max) when is_binary(value) do
+    case Integer.parse(value) do
+      {integer, ""} when integer > 0 -> min(integer, max)
+      _invalid -> default
     end
   end
+
+  defp bounded(_value, default, _max), do: default
 
   defp matches?(_process, ""), do: true
 
