@@ -215,11 +215,14 @@ this list:
    time, to everyone who can open the dashboard - see the sections below.
 
 6. **Protect the JSON API the same way.** Its `GET` endpoints are read-only and never return
-   process state, but they do describe your runtime, down to each application's supervision
-   tree. Both `:all` and `:read_only` may call them; only `{:forbidden, _}` is refused.
-   `POST /trace` is the exception: it starts a trace, so it needs `:start_trace`, and its
-   `display` tool, which returns call arguments, needs `:inspect_state` too. A credential
-   handed to an agent should resolve to `:read_only` unless you want that agent to trace.
+   the state of a running process, but they do describe your runtime, down to each
+   application's supervision tree. Both `:all` and `:read_only` may call them; only
+   `{:forbidden, _}` is refused. Two `POST` endpoints are the exception. `POST /trace` starts
+   a trace, so it needs `:start_trace`, and its `display` tool, which returns call arguments,
+   needs `:inspect_state` too. `POST /crashdump/load` parses a crash dump, so it needs
+   `:load_crashdump`; what the processes of the dump held is then only returned by
+   `GET /crashdump/process` with `:inspect_state`. A credential handed to an agent should
+   resolve to `:read_only` unless you want that agent to trace or to read crash dumps.
 
 ### Customize the Dashboard
 

@@ -295,6 +295,20 @@ defmodule Observer.Web.Router do
 
         get "/crashdump", Observer.Web.Api, [action: :crashdump, resolver: resolver], as: false
 
+        post "/crashdump/load", Observer.Web.Api, [action: :crashdump_load, resolver: resolver],
+          as: false
+
+        get "/crashdump/info", Observer.Web.Api, [action: :crashdump_info, resolver: resolver],
+          as: false
+
+        get "/crashdump/processes",
+            Observer.Web.Api,
+            [action: :crashdump_processes, resolver: resolver], as: false
+
+        get "/crashdump/process",
+            Observer.Web.Api,
+            [action: :crashdump_process, resolver: resolver], as: false
+
         get "/trace", Observer.Web.Api, [action: :trace_status, resolver: resolver], as: false
 
         get "/trace/functions", Observer.Web.Api, [action: :trace_functions, resolver: resolver],
