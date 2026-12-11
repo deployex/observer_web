@@ -112,6 +112,20 @@ defmodule WebDev.ApiAuth do
   end
 end
 
+defmodule WebDev.Resolver do
+  @moduledoc """
+  The dev server's resolver. Access defaults to `:all`; set `OBSERVER_WEB_DEV_ACCESS=read_only`
+  to try the dashboard and the JSON API the way a `:read_only` credential sees them - every
+  page and `GET` endpoint still works, but process state/dictionary, crash dump upload and
+  `POST /trace` all come back `403`.
+  """
+
+  @behaviour Observer.Web.Resolver
+
+  @impl true
+  def resolve_access(_user), do: Application.fetch_env!(:observer_web, :dev_access)
+end
+
 defmodule WebDev.Router do
   use Phoenix.Router, helpers: false
 
@@ -128,7 +142,7 @@ defmodule WebDev.Router do
   scope "/" do
     pipe_through(:browser)
 
-    observer_dashboard("/observer", pages: [demo: WebDev.DemoPage])
+    observer_dashboard("/observer", pages: [demo: WebDev.DemoPage], resolver: WebDev.Resolver)
   end
 
   # A distinct top-level segment, not nested under "/observer": the dashboard mount above owns
@@ -137,7 +151,7 @@ defmodule WebDev.Router do
   scope "/" do
     pipe_through(:api)
 
-    observer_api("/observer-api")
+    observer_api("/observer-api", resolver: WebDev.Resolver)
   end
 end
 
@@ -182,6 +196,22 @@ IO.puts("""
 Observer Web dev JSON API token: #{api_token}
   curl -H "Authorization: Bearer #{api_token}" http://localhost:#{port}/observer-api
 """)
+
+# WebDev.Resolver reads this back on every request via Application.fetch_env!/2.
+dev_access =
+  case System.get_env("OBSERVER_WEB_DEV_ACCESS", "all") do
+    "all" ->
+      :all
+
+    "read_only" ->
+      :read_only
+
+    other ->
+      raise "OBSERVER_WEB_DEV_ACCESS must be \"all\" or \"read_only\", got #{inspect(other)}"
+  end
+
+Application.put_env(:observer_web, :dev_access, dev_access)
+IO.puts("Observer Web dev access: #{dev_access}")
 
 Application.put_env(:observer_web, WebDev.Endpoint,
   adapter: Bandit.PhoenixAdapter,
