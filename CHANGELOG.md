@@ -9,6 +9,7 @@
  * [[`PR-125`](https://github.com/deployex/observer_web/pull/125)] Add `POST /trace` to the JSON API: trace one function with the `count`, `duration` or `display` tool in a single blocking request, bounded by `max_messages` and `timeout_seconds`. It needs the `:start_trace` access action, and the `display` tool, which returns call arguments, also needs `:inspect_state`
  * [[`PR-125`](https://github.com/deployex/observer_web/pull/125)] Add `GET /trace` (tracer status, tools and limits) and `GET /trace/functions` (the functions of a loaded module) to the JSON API
  * [[`PR-125`](https://github.com/deployex/observer_web/pull/125)] Enforce the tracer's limits in `ObserverWeb.Tracer.start_trace/2` (10000 messages, 300 seconds) instead of only in the pages' form fields
+ * [[`PR-127`](https://github.com/deployex/observer_web/pull/127)] Show the current access level (`:all`, `:read_only`, or a custom resolver's own value) next to the user label in the dashboard's settings dropdown
 
 # 🚀 Previous Releases
  * [1.2.0 🚀 (2026-12-10)](https://github.com/deployex/observer_web/blob/v1.2.0/CHANGELOG.md)
