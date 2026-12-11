@@ -312,6 +312,37 @@ defmodule Observer.Web.ApiTraceTest do
                "ended_by" => "max_messages"
              } = json_response(conn, 200)
     end
+
+    test "does not mark a long multi-byte argument as truncated when it fits in the character limit",
+         %{conn: conn} do
+      call_repeatedly(fn -> TracerFixtures.testing_fun(String.duplicate("あ", 3000)) end)
+
+      conn =
+        post(
+          conn,
+          "/observer-api/trace?module=#{@fixtures}&function=testing_fun&tool=display" <>
+            "&max_messages=1&timeout_seconds=5"
+        )
+
+      assert %{"messages" => [%{"content" => content}]} = json_response(conn, 200)
+      refute content =~ "(truncated)"
+      assert String.length(content) < 4_096
+    end
+
+    test "truncates content over the character limit", %{conn: conn} do
+      call_repeatedly(fn -> TracerFixtures.testing_fun(String.duplicate("a", 5_000)) end)
+
+      conn =
+        post(
+          conn,
+          "/observer-api/trace?module=#{@fixtures}&function=testing_fun&tool=display" <>
+            "&max_messages=1&timeout_seconds=5"
+        )
+
+      assert %{"messages" => [%{"content" => content}]} = json_response(conn, 200)
+      assert String.ends_with?(content, "... (truncated)")
+      assert String.length(content) - String.length("... (truncated)") == 4_096
+    end
   end
 
   describe "POST /trace validation" do

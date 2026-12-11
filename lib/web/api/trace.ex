@@ -263,11 +263,13 @@ defmodule Observer.Web.Api.Trace do
 
   defp mfa(module, function, arity), do: "#{inspect(module)}.#{function}/#{arity}"
 
-  defp truncate(content) when byte_size(content) > @max_content_length do
-    String.slice(content, 0, @max_content_length) <> "... (truncated)"
+  defp truncate(content) do
+    if String.length(content) > @max_content_length do
+      String.slice(content, 0, @max_content_length) <> "... (truncated)"
+    else
+      content
+    end
   end
-
-  defp truncate(content), do: content
 
   ### ==========================================================================
   ### Validation

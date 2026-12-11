@@ -1,6 +1,6 @@
-# CHANGELOG (v1.2.X)
+# CHANGELOG (v1.3.X)
 
-## 1.2.1 🚀 (unreleased)
+## 1.3.0 🚀 (unreleased)
 
 ### Enhancements
  * [[`PR-125`](https://github.com/deployex/observer_web/pull/125)] Add `POST /trace` to the JSON API: trace one function with the `count`, `duration` or `display` tool in a single blocking request, bounded by `max_messages` and `timeout_seconds`. It needs the `:start_trace` access action, and the `display` tool, which returns call arguments, also needs `:inspect_state`

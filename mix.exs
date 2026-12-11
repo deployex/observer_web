@@ -2,7 +2,7 @@ defmodule ObserverWeb.MixProject do
   use Mix.Project
 
   @source_url "https://github.com/deployex/observer_web"
-  @version "1.2.1"
+  @version "1.3.0"
 
   def project do
     [
