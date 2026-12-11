@@ -132,6 +132,9 @@ defmodule Observer.Web.Crashdump.Page do
           <h2 class="px-4 pt-2 text-sm font-semibold text-base-content">
             Crash Dumps on this host
           </h2>
+          <p :if={not @can_load?} id="crashdump-load-forbidden" class="px-4 pt-1 text-xs text-muted">
+            Loading a crash dump is disabled: the current access level does not allow <code class="font-mono">:load_crashdump</code>.
+          </p>
           <Core.table_tracing id="crashdump-files" rows={Enum.with_index(elem(@dumps, 1))}>
             <:col :let={{dump, _index}} label="FILE">{dump.name}</:col>
             <:col :let={{dump, _index}} label="PATH">{dump.path}</:col>
@@ -142,7 +145,11 @@ defmodule Observer.Web.Crashdump.Page do
                 id={"crashdump-load-#{index}"}
                 phx-click="crashdump-load"
                 phx-value-index={index}
-                class="text-xs font-semibold text-primary border border-primary rounded px-2.5 py-1 hover:bg-primary hover:text-primary-content transition-colors"
+                disabled={not @can_load?}
+                class={[
+                  "text-xs font-semibold text-primary border border-primary rounded px-2.5 py-1 hover:bg-primary hover:text-primary-content transition-colors",
+                  Core.gated_classes()
+                ]}
               >
                 LOAD
               </button>
@@ -292,6 +299,7 @@ defmodule Observer.Web.Crashdump.Page do
     socket
     |> assign(:available?, available?)
     |> assign(:can_upload?, available? and Resolver.can?(:upload_crashdump, access))
+    |> assign(:can_load?, Resolver.can?(:load_crashdump, access))
     |> assign(:can_inspect_state, Resolver.can?(:inspect_state, access))
     |> assign(:dumps, Crashdump.list_dumps())
     |> assign(:load_status, :idle)
@@ -387,6 +395,10 @@ defmodule Observer.Web.Crashdump.Page do
   end
 
   def handle_parent_event("crashdump-load", %{"index" => index}, socket) do
+    # Parsing a dump is work on the dashboard node, and it replaces the dump every other
+    # user of the page is looking at: the disabled button alone would not stop the event.
+    Resolver.enforce_access!(:load_crashdump, socket.assigns.access)
+
     with {:ok, dumps} <- socket.assigns.dumps,
          %{path: path} <- Enum.at(dumps, positive_int(index, 0)) do
       case Crashdump.load(path) do

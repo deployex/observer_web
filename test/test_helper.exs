@@ -44,6 +44,13 @@ defmodule ReadOnlyResolver do
   def resolve_access(_user), do: :read_only
 end
 
+defmodule LoadDumpOnlyResolver do
+  @behaviour Observer.Web.Resolver
+
+  @impl Observer.Web.Resolver
+  def resolve_access(_user), do: [load_crashdump: true]
+end
+
 defmodule TraceOnlyResolver do
   @behaviour Observer.Web.Resolver
 
@@ -88,6 +95,11 @@ defmodule Observer.Web.Test.Router do
     observer_dashboard("/observer-read-only",
       as: :observer_read_only,
       resolver: ReadOnlyResolver
+    )
+
+    observer_dashboard("/observer-load-dump-only",
+      as: :observer_load_dump_only,
+      resolver: LoadDumpOnlyResolver
     )
   end
 

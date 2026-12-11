@@ -182,7 +182,21 @@ defmodule Observer.Web.Crashdump.PageLiveTest do
       assert_receive {:EXIT, _pid, {%Observer.Web.AccessError{}, _stacktrace}}
     end
 
-    test "loads a host dump but hides what the dumped process held", %{conn: conn} do
+    test "lists the host dumps but does not let one be loaded", %{conn: conn} do
+      %{dir: dir} = CrashdumpFixtures.ensure_dump!()
+      Application.put_env(:observer_web, :crashdump_dirs, [dir])
+
+      RpcStubber.defaults()
+      TelemetryStubber.defaults()
+
+      {:ok, index_live, html} = live(conn, "/observer-read-only/crashdump")
+
+      assert html =~ "Crash Dumps on this host"
+      assert html =~ ~s(id="crashdump-load-forbidden")
+      assert has_element?(index_live, "#crashdump-load-0[disabled]")
+    end
+
+    test "blocks the load event sent directly", %{conn: conn} do
       %{dir: dir} = CrashdumpFixtures.ensure_dump!()
       Application.put_env(:observer_web, :crashdump_dirs, [dir])
 
@@ -190,6 +204,28 @@ defmodule Observer.Web.Crashdump.PageLiveTest do
       TelemetryStubber.defaults()
 
       {:ok, index_live, _html} = live(conn, "/observer-read-only/crashdump")
+
+      Process.flag(:trap_exit, true)
+
+      catch_exit(render_click(index_live, "crashdump-load", %{"index" => "0"}))
+
+      assert_receive {:EXIT, _pid, {%Observer.Web.AccessError{}, _stacktrace}}
+      assert ObserverWeb.Crashdump.status() == :idle
+    end
+  end
+
+  describe "access to load a host dump only" do
+    test "loads a host dump but hides what the dumped process held", %{conn: conn} do
+      %{dir: dir} = CrashdumpFixtures.ensure_dump!()
+      Application.put_env(:observer_web, :crashdump_dirs, [dir])
+
+      RpcStubber.defaults()
+      TelemetryStubber.defaults()
+
+      {:ok, index_live, html} = live(conn, "/observer-load-dump-only/crashdump")
+
+      refute html =~ ~s(id="crashdump-load-forbidden")
+      refute has_element?(index_live, "#crashdump-load-0[disabled]")
 
       index_live
       |> element("#crashdump-load-0", "LOAD")

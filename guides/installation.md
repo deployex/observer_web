@@ -202,9 +202,9 @@ this list:
 3. **Start with `:read_only`.** It shows processes, tables, metrics and topology, and blocks
    everything that changes the system or exposes what it holds: killing a process, closing a
    port, sending a message, forcing garbage collection, starting a trace, reading a process's
-   state, dictionary or LiveView assigns (`:inspect_state`) and uploading a crash dump
-   (`:upload_crashdump`). Grant individual actions with a keyword list when a role needs them -
-   see [`resolve_access/1`][ac].
+   state, dictionary or LiveView assigns (`:inspect_state`), uploading a crash dump
+   (`:upload_crashdump`) and loading one from the host (`:load_crashdump`). Grant individual
+   actions with a keyword list when a role needs them - see [`resolve_access/1`][ac].
 
 4. **Treat `:inspect_state` and tracing as access to production data.** Process state can hold
    credentials, tokens and user records, and a trace shows function arguments. Give them to
@@ -495,9 +495,11 @@ There are two ways to open a dump:
 > #### Production data exposure {: .warning}
 >
 > A crash dump includes process states, message queues and application data at crash time.
-> Anyone with access to the Observer Web dashboard can read the dumps they upload or browse -
-> make sure dashboard access is appropriately restricted (see the authentication resolver
-> section).
+> Uploading a dump needs the `:upload_crashdump` access action and loading one from
+> `crashdump_dirs` needs `:load_crashdump`; `:read_only` has neither. One dump is loaded at a
+> time, for everyone: a read-only user can browse the processes of a dump someone else
+> loaded, and what those processes held is only shown with `:inspect_state`. Make sure
+> dashboard access is appropriately restricted (see the authentication resolver section).
 
 ### Usage with Web and Clustering
 

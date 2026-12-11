@@ -127,7 +127,11 @@ defmodule Observer.Web.Resolver do
     and stack of a dumped process on the Crashdump page. Without it the state is never
     requested from the process.
   * `:upload_crashdump` - upload an `erl_crash.dump` from the browser to be parsed on the
-    dashboard node. Dumps in the host-allowlisted `:crashdump_dirs` can be loaded without it.
+    dashboard node.
+  * `:load_crashdump` - load a dump from the host-allowlisted `:crashdump_dirs`. Parsing is
+    work on the dashboard node, and the loaded dump replaces the one every user of the page
+    sees. Without it the dumps are still listed, and a dump someone else loaded can be
+    browsed; what its processes held stays behind `:inspect_state`.
 
   Actions which aren't listed are considered disabled.
 
@@ -161,7 +165,8 @@ defmodule Observer.Web.Resolver do
             garbage_collect_process: true,
             start_trace: true,
             inspect_state: true,
-            upload_crashdump: true
+            upload_crashdump: true,
+            load_crashdump: true
           ]
         else
           :read_only
