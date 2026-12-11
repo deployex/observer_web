@@ -1,6 +1,6 @@
 # CHANGELOG (v1.3.X)
 
-## 1.3.0 🚀 (unreleased)
+## 1.3.0 🚀 (2026-12-10)
 
 ### Bug fixes
  * [[`PR-128`](https://github.com/deployex/observer_web/pull/128)] Stop `:dbg` from the tracer server when a session reaches `max_messages`, so a session started right after it keeps its trace patterns. Stopped from the trace handler, `:dbg` could still be shutting down and the next session saw one event or none until its timeout
