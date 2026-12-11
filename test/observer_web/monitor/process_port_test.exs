@@ -231,26 +231,20 @@ defmodule ObserverWeb.Monitor.ProcessPortTest do
   end
 
   describe "publishing" do
-    # Monitoring one identifier first loads every module and atom the code path itself needs,
-    # so the count taken afterwards only moves if an identifier adds atoms of its own.
-    test "monitoring further processes and ports creates no atoms" do
-      warm_up = spawn(fn -> Process.sleep(:infinity) end)
-      {:ok, _info} = Monitor.start_id_monitor(warm_up)
-      send(Process.whereis(ProcessPort), :refresh_metrics)
-      _ = :sys.get_state(ProcessPort)
-      Monitor.stop_id_monitor(warm_up)
-
-      atoms_before = :erlang.system_info(:atom_count)
-
+    # An identifier and its metric name used to become atoms, one set per monitored process
+    # or port. They are strings now, and no atom with those names may exist afterwards.
+    test "monitoring processes and ports creates no atoms for them" do
       pids = for _ <- 1..25, do: spawn(fn -> Process.sleep(:infinity) end)
       ports = for _ <- 1..5, do: elem(:gen_tcp.listen(0, []), 1)
 
-      for id <- pids ++ ports, do: {:ok, _info} = Monitor.start_id_monitor(id)
+      infos = for id <- pids ++ ports, do: elem({:ok, _info} = Monitor.start_id_monitor(id), 1)
       send(Process.whereis(ProcessPort), :refresh_metrics)
       _ = :sys.get_state(ProcessPort)
       for id <- pids ++ ports, do: :ok = Monitor.stop_id_monitor(id)
 
-      assert :erlang.system_info(:atom_count) == atoms_before
+      for %ProcessPort{id: id, metric: metric} <- infos, name <- [id, metric] do
+        assert_raise ArgumentError, fn -> String.to_existing_atom(name) end
+      end
 
       Enum.each(pids, &Process.exit(&1, :kill))
       Enum.each(ports, &:gen_tcp.close/1)

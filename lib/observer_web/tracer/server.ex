@@ -188,6 +188,11 @@ defmodule ObserverWeb.Tracer.Server do
   # NOTE: Messages from handle_trace. Any {:trace_event, ...} the handler sent before this one is
   # already processed (messages between the same two processes arrive in order), so the tool
   # report is complete at this point.
+  #
+  # :dbg is stopped here, not in the handler: :dbg.stop/0 returns once the dbg server is gone,
+  # so by the time the state goes back to idle a new session can start cleanly. Stopped from
+  # the handler's own process, the server could still be shutting down when the next session
+  # set its trace patterns on it, and would take them down with it.
   def handle_info(
         {:stop_tracing, rcv_session_id} = msg,
         %Tracer{
@@ -196,6 +201,8 @@ defmodule ObserverWeb.Tracer.Server do
         } = state
       )
       when rcv_session_id == session_id do
+    :dbg.stop()
+
     maybe_report_tool_result(state)
 
     send(request_pid, msg)
@@ -273,9 +280,8 @@ defmodule ObserverWeb.Tracer.Server do
         {%{max_messages: max_messages} = session_info, index, tool}
       )
       when index > max_messages do
-    # coveralls-ignore-start
-    :dbg.stop()
-    # coveralls-ignore-stop
+    # The session reached its limit and the tracer GenServer is about to stop :dbg (see the
+    # :stop_tracing clause above); events that still arrive until then are dropped.
     {session_info, index, tool}
   end
 
@@ -317,14 +323,13 @@ defmodule ObserverWeb.Tracer.Server do
       end
 
       if index == max_messages do
-        # The tracer GenServer reports the tool result (and forwards :stop_tracing to the
-        # requester) when it processes this message - by then every forwarded trace event above is
-        # already folded into its state.
+        # The tracer GenServer stops :dbg and reports the tool result (and forwards
+        # :stop_tracing to the requester) when it processes this message - by then every
+        # forwarded trace event above is already folded into its state.
         send(tracer_pid, {:stop_tracing, session_id})
-        :dbg.stop()
-      else
-        {session_info, index + 1, tool}
       end
+
+      {session_info, index + 1, tool}
     else
       {session_info, index, tool}
     end
