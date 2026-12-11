@@ -203,8 +203,8 @@ this list:
    everything that changes the system or exposes what it holds: killing a process, closing a
    port, sending a message, forcing garbage collection, starting a trace, reading a process's
    state, dictionary or LiveView assigns (`:inspect_state`), uploading a crash dump
-   (`:upload_crashdump`) and loading one from the host (`:load_crashdump`). Grant individual actions with a keyword list when a role needs them -
-   see [`resolve_access/1`][ac].
+   (`:upload_crashdump`) and loading one from the host (`:load_crashdump`). Grant individual
+   actions with a keyword list when a role needs them - see [`resolve_access/1`][ac].
 
 4. **Treat `:inspect_state` and tracing as access to production data.** Process state can hold
    credentials, tokens and user records, and a trace shows function arguments. Give them to

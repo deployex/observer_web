@@ -74,13 +74,15 @@ defmodule Observer.Web.Api do
     its `path` in the query string or in a JSON body. One dump is loaded at a time, shared
     with the Crashdump page. The request blocks until the dump is loaded or
     `timeout_seconds` passed (default 30, capped at 120): `200` with the general information
-    of the dump, or `202` with `status: loading` while the parser is still at work. Needs the
+    of the dump, or `202` with `status: loading` while the parser is still at work. The same
+    request sent again waits for the load under way rather than starting another. Needs the
     `:load_crashdump` access action: `403` otherwise. `400` without a `path`, `404` if it is
     not a listed dump, `409` while another dump is being loaded, `422` if the file could not
     be parsed, `501` if the node has no `:observer` application.
   * `GET /crashdump/info` - the loaded dump in general: the slogan it crashed with, when,
     the node, and how many processes, tables, timers and atoms it held. `409` with a `hint`
-    when no dump is loaded, as for the two endpoints below.
+    when no dump is loaded, as for the two endpoints below; while one is being loaded the
+    answer also carries `loaded`, with its `path` and `percent`.
   * `GET /crashdump/processes?sort_by=memory|reductions|message_queue_len&limit=50&search=` -
     the processes of the loaded dump, ranked by memory unless `sort_by` says otherwise.
     `search` keeps the ones whose name or pid contains it; `total` counts every process of
@@ -122,8 +124,8 @@ defmodule Observer.Web.Api do
   `{:forbidden, _}` access renders a `403`. Every `GET` endpoint is read-only, so both `:all`
   and `:read_only` access are accepted there; `POST /trace` and `POST /crashdump/load` check
   the access actions listed above, and `GET /crashdump/process` returns less without
-  `:inspect_state`. A `POST` also has to pass the host's own pipeline, so mount the API where no CSRF
-  token is expected (an `:api` pipeline, not `:browser`).
+  `:inspect_state`. A `POST` also has to pass the host's own pipeline, so mount the API where
+  no CSRF token is expected (an `:api` pipeline, not `:browser`).
   """
 
   @behaviour Plug

@@ -144,6 +144,62 @@ defmodule Observer.Web.ApiCrashdumpTest do
       end
     end
 
+    test "waits for the load under way when the same dump is asked for again", %{
+      conn: conn,
+      path: path
+    } do
+      query = URI.encode_query(%{path: path, timeout_seconds: 1})
+
+      with_mock Crashdump, [:passthrough],
+        load: fn _path -> {:error, :load_in_progress} end,
+        status: fn -> {:loading, path, 40} end do
+        conn = post(conn, "/observer-api/crashdump/load?#{query}")
+
+        assert %{"status" => "loading", "path" => ^path, "hint" => hint} =
+                 json_response(conn, 202)
+
+        assert hint =~ "same path"
+      end
+    end
+
+    test "is a 409 when the load under way is of another dump", %{conn: conn, query: query} do
+      with_mock Crashdump, [:passthrough],
+        load: fn _path -> {:error, :load_in_progress} end,
+        status: fn -> {:loading, "/another/erl_crash.dump", 40} end do
+        conn = post(conn, "/observer-api/crashdump/load?#{query}")
+
+        assert %{"error" => "load in progress"} = json_response(conn, 409)
+      end
+    end
+
+    test "is a 422 when the dump is replaced as soon as it is loaded", %{
+      conn: conn,
+      path: path,
+      query: query
+    } do
+      with_mock Crashdump, [:passthrough],
+        load: fn _path -> :ok end,
+        status: fn -> {:loaded, path} end,
+        general_info: fn -> {:error, :no_dump_loaded} end do
+        conn = post(conn, "/observer-api/crashdump/load?#{query}")
+
+        assert %{"error" => "could not load the dump"} = json_response(conn, 422)
+      end
+    end
+
+    test "falls back to the default timeout on a value that is not a number", %{
+      conn: conn,
+      path: path
+    } do
+      conn =
+        post(conn, "/observer-api/crashdump/load", %{
+          "path" => path,
+          "timeout_seconds" => %{"nested" => 1}
+        })
+
+      assert %{"status" => "loaded"} = json_response(conn, 200)
+    end
+
     test "is a 422 when the parser gives up", %{conn: conn, query: query} do
       with_mock Crashdump, [:passthrough], load: fn _path -> :ok end, status: fn -> :idle end do
         conn = post(conn, "/observer-api/crashdump/load?#{query}")
@@ -159,6 +215,20 @@ defmodule Observer.Web.ApiCrashdumpTest do
 
       assert %{"error" => "no dump loaded", "hint" => hint} = json_response(conn, 409)
       assert hint =~ "POST /crashdump/load"
+    end
+
+    test "says to wait while a dump is being loaded", %{conn: conn, path: path} do
+      with_mock Crashdump, [:passthrough], status: fn -> {:loading, path, 40} end do
+        conn = get(conn, "/observer-api/crashdump/info")
+
+        assert %{
+                 "error" => "no dump loaded",
+                 "loaded" => %{"status" => "loading", "path" => ^path, "percent" => 40},
+                 "hint" => hint
+               } = json_response(conn, 409)
+
+        assert hint =~ "being loaded"
+      end
     end
 
     test "answers with why the node crashed, for read-only access too", %{
@@ -222,6 +292,17 @@ defmodule Observer.Web.ApiCrashdumpTest do
       conn = get(conn, "/observer-api/crashdump/processes?sort_by=nope&limit=nope")
 
       assert %{"sort_by" => "memory"} = json_response(conn, 200)
+    end
+
+    test "ignores parameters that are not text", %{conn: conn, query: query} do
+      load!(conn, query)
+
+      for nested <- ["limit[a]=1", "search[a]=code", "search[]=code", "sort_by[a]=memory"] do
+        conn = get(conn, "/observer-api/crashdump/processes?#{nested}")
+
+        assert %{"sort_by" => "memory", "total" => total, "matched" => total} =
+                 json_response(conn, 200)
+      end
     end
   end
 
