@@ -3,7 +3,7 @@
 ## 1.3.1 🚀 (unreleased)
 
 ### Enhancements
- * [[`PR-NNN`](https://github.com/deployex/observer_web/pull/NNN)] Add the `:load_crashdump` access action for loading a dump from `crashdump_dirs` on the Crashdump page. `:all` has it and `:read_only` does not, so a read-only user, who could load a host dump before, now sees the list with its `LOAD` buttons disabled, and can still browse a dump someone else loaded. A custom resolver that returns a keyword list has to add `load_crashdump: true` to keep the button
+ * [[`PR-129`](https://github.com/deployex/observer_web/pull/129)] Add the `:load_crashdump` access action for loading a dump from `crashdump_dirs` on the Crashdump page. `:all` has it and `:read_only` does not, so a read-only user, who could load a host dump before, now sees the list with its `LOAD` buttons disabled, and can still browse a dump someone else loaded. A custom resolver that returns a keyword list has to add `load_crashdump: true` to keep the button
 
 ## 1.3.0 🚀 (2026-12-10)
 
