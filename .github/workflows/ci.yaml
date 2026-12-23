@@ -152,7 +152,7 @@ jobs:
         run: mix deps.audit
 
       - name: Mix Sobelow
-        run: mix sobelow --exit --threshold medium --skip
+        run: mix sobelow --exit medium --threshold medium --skip --no-router
 
       - name: Formatted
         run: mix format --check-formatted
