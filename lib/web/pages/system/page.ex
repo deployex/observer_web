@@ -121,8 +121,7 @@ defmodule Observer.Web.System.Page do
             <span class="font-mono font-semibold">:os_mon</span>
             application on the selected service. Add
             <span class="font-mono font-semibold">:os_mon</span>
-            to your <span class="font-mono font-semibold">extra_applications</span>
-            to enable it.
+            to your <span class="font-mono font-semibold">extra_applications</span> to enable it.
           </div>
 
           <div :if={is_map(@os_data)} class="bg-base-100 flex-1 w-full min-w-0 shadow-lg rounded">
