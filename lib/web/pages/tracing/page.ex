@@ -153,8 +153,7 @@ defmodule Observer.Web.Tracing.Page do
               phx-hook="Countdown"
               data-expires={@trace_expires_at}
               class="font-mono text-base-content"
-            ></span>
-            left
+            ></span> left
           </span>
         </div>
         <button
